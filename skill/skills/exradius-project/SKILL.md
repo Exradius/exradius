@@ -1,14 +1,14 @@
 ---
 name: exradius-project
-description: Set up a project for Exradius, the self-hosted harness that runs AI agents on a team's code. Reads the code, writes the project's exradius.yaml (config version 1), a workstation Dockerfile when the stock image is not enough, and a README for the Exradius admin, proves locally with Docker that the setup and the project's own test commands work under a run's conditions, and creates the config repository. Use when someone wants to put a codebase on Exradius, write a first exradius.yaml, or understand why Verify or a task failed. For a project that already has a config and whose code has moved on, use exradius-update.
+description: Set up a project for Exradius, the self-hosted harness that runs AI agents on a team's code. Reads the code, writes the project's exradius.yaml (config version 2 with agent environments), a workstation Dockerfile when the stock image is not enough, and a README for the Exradius admin, proves locally with Docker that the setup and the project's own test commands work under a run's conditions, and creates the config repository. Use when someone wants to put a codebase on Exradius, write a first exradius.yaml, or understand why Verify or a task failed. For a project that already has a config and whose code has moved on, use exradius-update.
 argument-hint: "[code checkout paths or repository URLs; default: the current folder]"
 allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/check.sh *), Bash(bash ${CLAUDE_SKILL_DIR}/scripts/check.sh *), Bash(${CLAUDE_SKILL_DIR}/scripts/record.sh *), Bash(bash ${CLAUDE_SKILL_DIR}/scripts/record.sh *)
 ---
 
 # Set up an Exradius project
 
-Exradius runs agents (Claude Code) on a team's repositories, each task in its own
-Kubernetes pod. A project is one file, `exradius.yaml`, in a git repository: the code
+Exradius runs agents (Claude Code), each task in its own Kubernetes pod. An agent may
+work on repositories, use only MCP tools, or combine both. A project is one file, `exradius.yaml`, in a git repository: the code
 repositories, the workstation image the agents work in, the services next to it
 (Postgres, Redis, ...), environment, what the agent may reach on the network, notes, MCP
 connections, the agents, and the name of a **secret store** the Exradius admin fills. The
@@ -17,17 +17,30 @@ and allows the project to use it; the developers own everything else. You do the
 developers' part, on their machine, where a mistake costs seconds instead of a commit, a
 push and a Verify in the cluster.
 
-The file is good when an agent, on its first ticket, is where a new engineer is after a
-well-run first day: the tools are installed at the right versions, the dependencies are
+For an environment that develops and runs an application, the file is good when the
+agent is where a new engineer is after a well-run first day: the tools are installed at the right versions, the dependencies are
 there, the services answer, it knows which command checks its work and that command
 works, it can start the application to reproduce a bug and to see its own change working,
 and it knows how the team wants changes delivered and what the person who asked wants to
 see with them. Everything below serves that. A file that only passes Verify is not
 done: Verify proves the workspace can be prepared, not that anyone can work in it. A file
-whose tests pass is not done either while the application cannot start.
+whose tests pass is not done either while an application the agent needs cannot start.
 
-This skill writes `exradius.yaml` **version 1**. If a file says another version, stop and
-say this skill release does not know it.
+Write `exradius.yaml` **version 2** using
+`references/environments.md`. Repositories, workstations, services and connections are
+catalogs; environments select them and agents select an environment. A tools-only agent
+needs no repositories, services or setup. Application startup checks apply only to
+environments intended to run the application. Run the local Docker check separately
+with `--environment NAME` for every environment being exercised.
+
+Start from the agents' work. A source reviewer can select repositories with no setup or
+services. A tools-only agent can select MCP connections with no code repositories. An
+empty environment (`{}`) is valid. Keep these environments minimal; the code-reading,
+build, test and application-start steps below apply only to work that needs them.
+External services used by the agent are MCP connection definitions, selected through
+its environment. Application dependencies may instead be run-local service containers
+or existing services configured through environment variables and permitted network access.
+The config repository is still required even when no code repository is selected.
 
 ## What to read, and when
 
@@ -36,11 +49,12 @@ each is needed.
 
 | File | Read it |
 |---|---|
+| `${CLAUDE_SKILL_DIR}/references/environments.md` | before choosing resources: environment selection, empty environments, MCP connections and isolation |
 | `${CLAUDE_SKILL_DIR}/references/schema.md` | before writing or changing `exradius.yaml`: every key, its default, the rules, bridge files |
 | `${CLAUDE_SKILL_DIR}/references/run-conditions.md` | before choosing the workstation: what an image must survive (uid 1000 named `runner`, read-only root, no Docker daemon, an allowlisted network) |
 | `${CLAUDE_SKILL_DIR}/references/network.md` | before writing `network.allow`, and whenever a registry, a mirror or a proxy is involved |
 | `${CLAUDE_SKILL_DIR}/references/stacks.md` | before writing a Dockerfile: the rows of the project's languages and services |
-| `${CLAUDE_SKILL_DIR}/references/pitfalls.md` | its cache table ("Every run downloads all dependencies again") before writing `workstation.cache`; the section a symptom points at when a check step fails. Not the whole file |
+| `${CLAUDE_SKILL_DIR}/references/pitfalls.md` | its cache table ("Every run downloads all dependencies again") before writing `environments.<name>.cache`; the section a symptom points at when a check step fails. Not the whole file |
 | `${CLAUDE_SKILL_DIR}/references/running-the-app.md` | before writing `services`, `notes` and the roles: what the application needs to start, how to prove that it does, and what an agent shows as proof of a change |
 | `${CLAUDE_SKILL_DIR}/references/examples.md` | the one example closest to the project's stack (its first table says which) |
 | `${CLAUDE_SKILL_DIR}/references/admin-readme.md` | when writing the README |
@@ -115,7 +129,7 @@ project keeps it: `.github/workflows/`, `.gitlab-ci.yml`, `.circleci/`, `.forgej
   `pip.conf`, `[[tool.uv.index]]`, `settings.xml`, Gradle `repositories {}`, `GOPROXY`,
   `.cargo/config.toml` or `NuGet.config` name. A registry that needs a token is a secret
   name; one on a private address needs the admin (network.md). These decide
-  `workstation.cache`, `network.allow` and part of the README.
+  `environments.<name>.cache`, `network.allow` and part of the README.
 - **Services**: `docker-compose*.yml`, `compose*.yaml`, `.devcontainer/`, CI service
   containers, and `docker run` lines in a Makefile or script that CI calls: image,
   version, `command`, env, ports, the host names the app expects. A service belongs in
@@ -160,8 +174,8 @@ project keeps it: `.github/workflows/`, `.gitlab-ci.yml`, `.circleci/`, `.forgej
   disclose AI assistance is not a ban: the role tells the agent to say in its result
   what it did, so a person can fill that in.
 - **Memory**: the heaviest step (a large JavaScript install or type check, a compile and
-  link, a parallel test suite), for `resources.memory` and the README. The check
-  measures it.
+  link, a parallel test suite), for `environments.<name>.resources.memory` and the
+  README. The check measures it.
 
 Then decide the workstation: the stock image of the main language is enough only when it
 has every tool the setup commands, tests and linters call and everything the application
@@ -201,7 +215,9 @@ complete answer. Use the AskUserQuestion tool when it is available; otherwise on
 Do not ask what you can read (versions, services, commands) or what has a default the
 developer can edit afterwards. State these as assumptions in the summary instead:
 
-- agents `developer` and `scout`, model and provider left to the install's defaults;
+- agents `developer` and `scout`, model and provider left to the install's defaults,
+  each with an environment that selects only what its work needs (`scout` reads the
+  code: the repositories, no services, no setup);
 - secret store named `<slug>` when the file references a secret; none otherwise;
 - the agent may reach the package registries setup used, so it can add dependencies;
 - what setup prepares for running the application, and what it leaves to `notes`
@@ -237,7 +253,11 @@ a boolean, a number-like version or a date, and every string with `${secret:...}
 - **`repositories`**: `https://` URLs, `branch` set to the default branch,
   `credential: "${secret:GITHUB_TOKEN}"` (or the host's token) when the repository is
   private or `push: true`. Public read-only repositories need none.
-- **`workstation`**: `dockerfile: docker/workstation.Dockerfile` when needed, else `image:`.
+- **`workstations.<name>`**: reusable image definitions with `dockerfile` (and optional
+  `context`) or `image`. Select one with `environments.<name>.workstation`, or omit the
+  selection to use the default image.
+- **`environments.<name>`**: select only the required `repositories`, `services` and
+  `connections` by catalog name; omitted lists select nothing.
   - `setup` makes a fresh clone ready for the checks, in the order CI does it: the
     frozen-lockfile install per repository (`yarn install --immutable`, `uv sync --locked`,
     `pnpm install --frozen-lockfile`, `npm ci`, `BUNDLE_FROZEN=true bundle install`,
@@ -252,7 +272,7 @@ a boolean, a number-like version or a date, and every string with `${secret:...}
   - `cache`: one entry per package manager in setup, at the path in pitfalls.md's table,
     with the `env` entries that table names. Download stores only, never `node_modules`,
     `.venv` or build output.
-- **`resources.memory`**: the highest peak the check prints in its Memory line, plus the
+- **`environments.<name>.resources.memory`**: for a development environment, the highest peak the check prints in its Memory line, plus the
   running application's peak (the agent keeps it up while it builds and tests; the check
   measures each step alone; with a browser, the start script's screenshot puts Chromium
   into that peak), plus about 1 GB for the agent, rounded up to a whole
@@ -269,12 +289,12 @@ a boolean, a number-like version or a date, and every string with `${secret:...}
   without its no-proxy flag: pitfalls.md). A compose `command:` becomes `command`; a
   compose `entrypoint:` that runs a bootstrap script usually becomes
   `command: [/bin/sh, -c, "..."]` (pitfalls.md; stacks.md has the common services).
-- **`env`**: the app pointed at the services by name, test-only values in plain text,
+- **`environments.<name>.env`**: the app pointed at the services by name, test-only values in plain text,
   `${secret:NAME}` only for real secrets, the same reference wherever a value repeats. A
   secret here is in the agent's environment: prefer tokens that can only read. Only what
   holds for testing and for running the application: not a test mode
   (`RAILS_ENV=test`, `MIX_ENV=test`), which belongs on the command that needs it.
-- **`network.allow`**: what the agent may reach after setup (network.md). The registries
+- **`environments.<name>.network.allow`**: what the agent may reach after setup (network.md). The registries
   of the package managers in setup, the hosts tests and builds reach at run time, the
   hosts of custom stdio connections. Take them from the registry configuration you read,
   the lockfiles' download URLs and the check's `reached in setup` list, not from memory.
@@ -285,10 +305,11 @@ a boolean, a number-like version or a date, and every string with `${secret:...}
   attaches a screenshot to its result. The connection brings no browser: Chromium's
   libraries go into the workstation Dockerfile, the browser into a setup command and its
   folder into `cache`, all three from "The Playwright connection has no browser" in
-  pitfalls.md. Nothing else unless the developer asks. Every connection an agent lists
-  is started by Verify: a stdio connection needs its launcher (`npx`, `uvx`) in the
+  pitfalls.md. Nothing else unless the developer asks. Every connection selected by an environment
+  is checked by Verify in that environment: a stdio connection needs its launcher (`npx`, `uvx`) in the
   workstation image.
-- **`agents`**: `developer` and `scout`, each listing only the connections it uses
+- **`agents`**: define the roles the work needs; for a codebase, `developer` and `scout`
+  are useful starting points. Each names an `environment` that selects its resources
   (`playwright` for the agents that change code; `scout` needs it only when the team
   wants questions about the pages answered from the running application). Leave
   `model`, `provider` and `identity` out unless the developer wants them.
@@ -347,8 +368,8 @@ alone can answer, and to submit a result. A role adds, in this order:
    a patch, and no `github` connection is needed for it.
 
 Add a third agent only when the team has a kind of work with its own definition of done
-or its own connections (a reviewer that only comments, a triager with the tracker's
-tools). Adapt the wording in examples.md; do not invent personas. An agent the team
+or its own environment (a reviewer that only comments, a triager with the tracker's
+tools and no repositories). Adapt the wording in examples.md; do not invent personas. An agent the team
 wants later is the `exradius-agent` skill's work.
 
 **Proof from the running application.** The person who gets the result did not watch the
@@ -426,7 +447,7 @@ API"), and leave the commands to `notes`: a role that repeats them goes stale wi
   (network, memory, disk, caches), and an "Ask the admin" section for what only the
   install can provide (the cluster's architecture, a private address, a pull secret, the
   bridge).
-- **`check/start-app.sh`**, the script that proved the application starts
+- **`check/start-app.sh`**, only for an environment that needs the application, the script that proved it starts
   (running-the-app.md). Exradius does not read it; the next update reruns it.
 - **`check/reviewed.json`**, written by `record.sh` at the end of step 4: the commit of
   each repository the config was checked against. Exradius does not read it; the
@@ -435,8 +456,14 @@ API"), and leave the commands to `notes`: a role that repeats them goes stale wi
 
 ## 4. Check locally
 
+Validate the entire file with `--validate`. Then exercise each environment according to
+its agents' work, one Docker check at a time. Pass only that environment's repository
+checkouts and relevant `--run` commands. Omit `--repo` for tools-only environments and
+`--run-file` when the environment does not start an application. Use a separate start
+script per environment when their startup procedures differ.
+
 ```bash
-bash ${CLAUDE_SKILL_DIR}/scripts/check.sh \
+bash ${CLAUDE_SKILL_DIR}/scripts/check.sh --environment <name> \
   --repo <name>=<path to checkout> [--repo ...] \
   --run '<a check command from notes>' [--run ...] \
   --run-file check/start-app.sh \
@@ -447,7 +474,7 @@ It does what Verify does, then more. It builds the images with BuildKit, checks 
 workstation image (glibc, bash, git, the tools on PATH, each connection's launcher),
 copies each local checkout to a fresh clone under `/work/<name>`, starts the services in
 one network namespace as a run's pod has them, and runs every setup command as uid 1000
-with a read-only root, no capabilities, the `runner` passwd entry, the project `env` with
+with a read-only root, no capabilities, the `runner` passwd entry, the selected environment's `env` with
 a throwaway value per secret, the declared memory limits and the cache folders mounted.
 `/work`, the home and `/tmp` are Docker volumes, a Linux filesystem as a run's disk is.
 All of it runs without a direct route to the network, through a local stand-in for
@@ -459,7 +486,7 @@ peak memory of every step and the hosts that were reached and refused.
   their narrow form: a test file per repository, the linter, the type check when it is
   not slow. A check without `--run` proves only that setup passes. Each runs as
   `/bin/sh -c`; every one is run and reported even when an earlier one failed.
-- **Give it the start of the application** as `--run-file check/start-app.sh`
+- **For environments that run the application, give it the start** as `--run-file check/start-app.sh`
   (running-the-app.md). A passing step prints its last ten lines: they must show the
   application answering, not only the script ending. With the `playwright` connection
   the script ends with a screenshot of a page, taken by the Playwright the connection
@@ -472,11 +499,12 @@ peak memory of every step and the hosts that were reached and refused.
 - Builds and installs take minutes: run it in the background and wait for it, rather
   than under a short timeout. One check at a time on a laptop: two share Docker's
   memory, and a step killed for that is not the config's fault.
-- Read the **Memory** line. It names the heaviest step and its peak: `resources.memory`
-  follows from it (step 3). "A process in this step was killed for memory" means the
+- Read the **Memory** line. It names the heaviest step and its peak: the environment's
+  `resources.memory` follows from it (step 3). "A process in this step was killed for memory" means the
   limit, or the tool's parallelism (pitfalls.md has the flags per tool).
 - Read the **Network** step. `reached in setup only` lists the hosts setup used that the
-  agent cannot reach: the package registries among them belong in `network.allow`.
+  agent cannot reach: the package registries among them belong in the environment's
+  `network.allow`.
   `refused in the agent phase` lists hosts a `--run` command asked for and did not get:
   add those the agent needs, accept the rest (telemetry, update checks). Refusals shown
   under a failed step happened during it and may have nothing to do with the failure.
@@ -495,7 +523,8 @@ peak memory of every step and the hosts that were reached and refused.
   last check runs without it, so that its result speaks about the config. A command that
   could not be proven in the check is written as not proven, with the reason, never as
   checked.
-- With a `cache`, run it twice. After the first run every cache folder in "Read config"
+- With a `cache`, run it twice (the same `--environment`: each environment has its own
+  cache folders). After the first run every cache folder in "Read config"
   has grown, unless the tool had nothing to keep there (`~/.cargo/git` without git
   dependencies). The second run's installs must not download: pnpm prints
   `downloaded 0`, the npm log under `~/.npm/_logs` has no `cache miss`, and for the
@@ -511,8 +540,8 @@ peak memory of every step and the hosts that were reached and refused.
   `--live` mounts the checkouts as they are (uncommitted changes included); `-v` streams
   output; `--log PATH` chooses where the full log goes (the result names it either way);
   `--keep` keeps the volumes to look at; `--cache-dir DIR` moves the cache folders
-  (default `~/.cache/exradius-check/<slug>`; delete it to start cold); `--help` for the
-  rest.
+  (default `~/.cache/exradius-check/<slug>`, with one folder per environment below it,
+  `environments/<name>`; delete it to start cold); `--help` for the rest.
 - It does not cover the agent and its model, pushes, the connections' tool lists, or what
   the admin's install adds. Say so; do not present a passed check as a passed Verify.
 

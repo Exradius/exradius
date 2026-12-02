@@ -13,6 +13,7 @@ from sqlalchemy import select
 from exradius.models import ConnectionTools, ProjectVerification, Worker
 from exradius.worker.heartbeat import Heartbeat, lease_status, operator_status
 from exradius.worker.verify import ProjectVerifier
+from tests.config_factory import compose_config
 from tests.conftest import BASE_CONFIG, commit_config
 from tests.test_run_manager import cluster, manager, published  # noqa: F401 - fixtures
 
@@ -37,13 +38,13 @@ async def get(sessions, vid) -> ProjectVerification:
         return await session.get(ProjectVerification, vid)
 
 
-VERIFY_CONFIG = BASE_CONFIG + """\
+VERIFY_CONFIG = compose_config(BASE_CONFIG, """\
 workstation:
   image: acme/node:1
   setup: [npm ci, make check]
 repositories:
-  - {name: app, url: %s, branch: feature}
-"""
+  - {name: app, url: '%s', branch: feature}
+""")
 
 TOOLS = [{"name": "search", "description": "Search."}]
 
@@ -76,7 +77,7 @@ async def test_verification_passes(verifier, sessions, cluster, project, setting
         head = (await session.get(type(project), project.id)).snapshot_commit
     assert verification.commit == head and len(head) == 40  # recorded by "Read config"
     assert names_and_states(verification) == [
-        ("Read config", "passed"),
+        ("Read config", "passed"), ("Resolve environment bug-fixer", "passed"),
         ("Prepare workspace", "passed"),
         ("Clone app (feature)", "passed"),
         ("Setup: npm ci", "passed"),
@@ -92,7 +93,7 @@ async def test_verification_passes(verifier, sessions, cluster, project, setting
     assert verification.token_hash is None  # revoked at the end
 
     [created] = cluster.created
-    name = f"verify-{vid}"
+    name = f"verify-{vid}-13209792c4"
     assert created["metadata"]["name"] == name
     assert created["metadata"]["labels"]["exradius.dev/purpose"] == "verify"
     spec = created["spec"]
@@ -102,11 +103,11 @@ async def test_verification_passes(verifier, sessions, cluster, project, setting
     assert cluster.deleted == [name]  # deleting the Run removes everything Verify made
 
 
-BUILT_CONFIG = BASE_CONFIG + """\
+BUILT_CONFIG = compose_config(BASE_CONFIG, """\
 workstation:
   dockerfile: docker/Dockerfile
   setup: [make check]
-"""
+""")
 
 
 async def test_verify_builds_the_workstation_then_says_it_is_up_to_date(verifier, sessions, cluster, configured,
@@ -120,10 +121,10 @@ async def test_verify_builds_the_workstation_then_says_it_is_up_to_date(verifier
     verification = await get(sessions, vid)
     assert verification.state == "passed"
     assert names_and_states(verification) == [
-        ("Read config", "passed"), ("Build workstation", "passed"),
+        ("Read config", "passed"), ("Resolve environment bug-fixer", "passed"), ("Build workstation", "passed"),
         ("Prepare workspace", "passed"), ("Setup: make check", "passed"), ("List tools docs", "passed"),
     ]
-    log = verification.steps[1]["log"]
+    log = verification.steps[2]["log"]
     assert log.startswith("#5 [2/2] RUN apt-get install -y make")  # the build's log
     image = next(o for o in cluster.created if o["kind"] == "Build")["spec"]["image"]
     assert log.splitlines()[-1].startswith(f"built {image} in 12s (sha256:")
@@ -136,7 +137,7 @@ async def test_verify_builds_the_workstation_then_says_it_is_up_to_date(verifier
     await verify(verifier, vid)
     verification = await get(sessions, vid)
     assert verification.state == "passed"
-    assert verification.steps[1]["log"] == f"{image} is up to date (context unchanged)"
+    assert verification.steps[2]["log"] == f"{image} is up to date (context unchanged)"
     assert len(cluster.build_pods) == 1 and len([o for o in cluster.created if o["kind"] == "Build"]) == 1
 
 
@@ -150,10 +151,10 @@ async def test_a_failed_build_fails_its_step_and_skips_the_rest(verifier, sessio
     assert verification.state == "failed"
     assert verification.error == "Build workstation: the build exited with 1"
     assert names_and_states(verification) == [
-        ("Read config", "passed"), ("Build workstation", "failed"),
+        ("Read config", "passed"), ("Resolve environment bug-fixer", "passed"), ("Build workstation", "failed"),
         ("Prepare workspace", "skipped"), ("Setup: make check", "skipped"), ("List tools docs", "skipped"),
     ]
-    assert "corepack: not found" in verification.steps[1]["log"]
+    assert "corepack: not found" in verification.steps[2]["log"]
     assert verification.diagnosis.startswith("The workstation image failed to build at `RUN corepack enable`")
     assert not [o for o in cluster.created if o["kind"] == "Run"]  # no verify Run
 
@@ -173,16 +174,16 @@ async def test_failing_setup_skips_the_rest_and_the_run_is_deleted(verifier, ses
     assert "boom" in verification.steps[-3]["log"]
     assert verification.diagnosis is None  # nothing recognised: the panel shows the step and its tail
     assert verification.commit
-    assert cluster.deleted == [f"verify-{vid}"]
+    assert cluster.deleted == [f"verify-{vid}-13209792c4"]
 
 
 async def test_setup_killed_under_a_declared_limit(verifier, sessions, cluster, configured, remote_repo):
-    commit_config(configured["remote"], {"exradius.yaml": VERIFY_CONFIG % remote_repo + "resources: {memory: 2g}\n"})
+    commit_config(configured["remote"], {"exradius.yaml": compose_config(VERIFY_CONFIG % remote_repo, "resources: {memory: 2g}\n")})
     cluster.verify_failure = {"container": "setup-0", "exitCode": 137, "reason": "OOMKilled", "log": "Killed"}
     vid = await new_verification(sessions, configured["project"].id)
     await verify(verifier, vid)
     verification = await get(sessions, vid)
-    assert verification.steps[3]["log"] == "exited with 137: exceeded its declared memory (2g)\nKilled"
+    assert verification.steps[4]["log"] == "exited with 137: exceeded its declared memory (2g)\nKilled"
     assert verification.diagnosis.startswith("`npm ci` exceeded the workstation's declared memory (2g)")
 
 
@@ -196,14 +197,14 @@ async def test_failure_is_diagnosed(verifier, sessions, cluster, project):
 
 
 async def test_bad_repository_fails_at_its_clone(verifier, sessions, cluster, configured, tmp_path):
-    commit_config(configured["remote"], {"exradius.yaml": BASE_CONFIG + f"repositories:\n  - {{name: app, url: {tmp_path / 'missing.git'}}}\n"})
+    commit_config(configured["remote"], {"exradius.yaml": compose_config(BASE_CONFIG, f"repositories:\n  - {{name: app, url: {tmp_path / 'missing.git'}}}\n")})
     cluster.verify_failure = {"container": "clone-0", "exitCode": 1,
                               "log": "git clone failed: fatal: repository '/x/missing.git' does not exist"}
     vid = await new_verification(sessions, configured["project"].id)
     await verify(verifier, vid)
     verification = await get(sessions, vid)
     assert verification.state == "failed" and verification.error.startswith("Clone app (default branch): git clone")
-    assert names_and_states(verification)[1:] == [
+    assert names_and_states(verification)[2:] == [
         ("Prepare workspace", "passed"), ("Clone app (default branch)", "failed"), ("List tools docs", "skipped"),
     ]
     assert verification.diagnosis.startswith("Repository app was not found: check its `url`")
@@ -213,14 +214,15 @@ async def test_an_image_that_cannot_be_pulled(verifier, sessions, cluster, proje
     cluster.auto = False
     vid = await new_verification(sessions, project.id)
     task = asyncio.create_task(verifier.run(vid))
-    name = f"verify-{vid}"
-    while name not in cluster.runs:
-        await asyncio.sleep(0.01)
+    name = f"verify-{vid}-13209792c4"
+    async with asyncio.timeout(5):
+        while name not in cluster.runs:
+            await asyncio.sleep(0.01)
     cluster.set_status(name, phase="Failed", reason="ImagePullFailed",
                        message='ImagePullFailed: image "acme/node:1" could not be pulled: failed to resolve reference')
     await asyncio.wait_for(task, 5)
     verification = await get(sessions, vid)
-    assert names_and_states(verification)[1:3] == [("Prepare workspace", "failed"), ("Clone app (feature)", "skipped")]
+    assert names_and_states(verification)[2:4] == [("Prepare workspace", "failed"), ("Clone app (feature)", "skipped")]
     assert verification.diagnosis.startswith("The image `acme/node:1` could not be pulled")
 
 
@@ -228,14 +230,15 @@ async def test_waiting_for_cluster_capacity_shows_on_the_first_step(verifier, se
     cluster.auto = False
     vid = await new_verification(sessions, project.id)
     task = asyncio.create_task(verifier.run(vid))
-    name = f"verify-{vid}"
-    while name not in cluster.runs:
-        await asyncio.sleep(0.01)
+    name = f"verify-{vid}-13209792c4"
+    async with asyncio.timeout(5):
+        while name not in cluster.runs:
+            await asyncio.sleep(0.01)
     cluster.set_status(name, phase="Pending", conditions=[{
         "type": "Scheduled", "status": "False", "reason": "Unschedulable",
         "message": "0/1 nodes are available: 1 Insufficient memory."}])
     for _ in range(100):
-        step = (await get(sessions, vid)).steps[1]
+        step = (await get(sessions, vid)).steps[2]
         if step["state"] == "running":
             break
         await asyncio.sleep(0.01)
@@ -247,7 +250,7 @@ async def test_waiting_for_cluster_capacity_shows_on_the_first_step(verifier, se
 
 
 async def test_read_config_fails_with_errors_and_missing_keys(verifier, sessions, cluster, configured):
-    commit_config(configured["remote"], {"exradius.yaml": BASE_CONFIG + "secret_store: s\nenv: {A: '${secret:A}'}\nnotez: x\n"})
+    commit_config(configured["remote"], {"exradius.yaml": compose_config(BASE_CONFIG, "secret_store: s\nenv: {A: '${secret:A}'}\nnotez: x\n")})
     vid = await new_verification(sessions, configured["project"].id)
     await verify(verifier, vid)
     verification = await get(sessions, vid)
@@ -257,12 +260,12 @@ async def test_read_config_fails_with_errors_and_missing_keys(verifier, sessions
     assert verification.diagnosis == "The config has errors: notez: unknown key."
     assert cluster.created == []
 
-    commit_config(configured["remote"], {"exradius.yaml": BASE_CONFIG + "secret_store: s\nenv: {A: '${secret:A}'}\n"})
+    commit_config(configured["remote"], {"exradius.yaml": compose_config(BASE_CONFIG, "secret_store: s\nenv: {A: '${secret:A}'}\n")})
     vid = await new_verification(sessions, configured["project"].id)
     await verify(verifier, vid)
-    [step] = (await get(sessions, vid)).steps
-    assert step["log"].splitlines()[0] == "secret store s does not exist"
-    assert step["log"].splitlines()[-1] == "missing keys: A (store s, which does not exist)"
+    steps = (await get(sessions, vid)).steps
+    assert names_and_states(await get(sessions, vid)) == [("Read config", "passed"), ("Resolve environment bug-fixer", "failed")]
+    assert "secret store s does not exist" in steps[-1]["log"]
 
 
 
@@ -287,6 +290,7 @@ async def test_dead_workers_verifications_are_failed_and_their_runs_deleted(veri
         verification = await session.get(ProjectVerification, dead)
         verification.state = "running"
         verification.token_hash = "x"
+        verification.run_object = f"verify-{dead}"
         verification.steps = [{"name": "Read config", "state": "passed"}, {"name": "Clone app (main)", "state": "running"},
                               {"name": "List tools docs", "state": "pending"}]
         await session.commit()
@@ -308,7 +312,7 @@ async def test_dead_workers_verifications_are_failed_and_their_runs_deleted(veri
 
 async def test_tools_are_listed_and_stored(verifier, sessions, cluster, project):
     from exradius.project_state import cached
-    from exradius.routing import definition_hash
+    from exradius.routing import connection_tool_key, definition_hash
 
     tools = [{"name": "search", "description": "Search the docs.", "annotations": {"readOnlyHint": True}},
              {"name": "write_page", "description": "Write a page."}]
@@ -321,8 +325,8 @@ async def test_tools_are_listed_and_stored(verifier, sessions, cluster, project)
 
     async with sessions() as session:
         [row] = (await session.scalars(select(ConnectionTools))).all()
-        current = cached(await session.get(type(project), project.id)).config
-    assert (row.connection, row.tools, row.verification_id) == ("docs", tools, vid)
+        current = cached(await session.get(type(project), project.id)).config.for_agent("bug-fixer")
+    assert (row.connection, row.tools, row.verification_id) == (connection_tool_key(current, "docs"), tools, vid)
     assert row.definition_hash == definition_hash(current, "docs") and row.commit == verification.commit
 
     cluster.tool_reports = {"docs": {"ok": True, "tools": tools[:1], "error": None, "log": ""}}  # a second Verify replaces it
@@ -359,7 +363,7 @@ async def test_a_runner_that_ends_without_listing_fails_the_step(verifier, sessi
 
 
 async def test_unused_connections_are_not_listed(verifier, sessions, cluster, configured, remote_repo):
-    unused = (VERIFY_CONFIG % remote_repo).replace("    connections: [docs]\n", "")
+    unused = (VERIFY_CONFIG % remote_repo).replace("    connections:\n    - docs\n", "    connections: []\n")
     commit_config(configured["remote"], {"exradius.yaml": unused})
     vid = await new_verification(sessions, configured["project"].id)
     await verify(verifier, vid)
@@ -433,3 +437,80 @@ async def test_operator_status_reads_the_lease(settings, cluster):
     cluster.get_lease = broken
     status = await operator_status(cluster, settings)
     assert status["alive"] is False and status["detail"] == "RuntimeError: forbidden"
+
+
+async def test_verify_environments_have_separate_runs_and_tool_results(verifier, sessions, cluster, configured):
+    text = """\
+version: 2
+project: {slug: billing-platform}
+services:
+  redis: {image: redis:7, ports: [6379]}
+connections:
+  docs: {url: 'https://docs.example.com/mcp'}
+environments:
+  development:
+    services: [redis]
+    connections: [docs]
+    setup: [echo ready]
+  tools:
+    connections: [docs]
+  empty: {}
+agents:
+  dev: {environment: development}
+  analyst: {environment: tools}
+"""
+    commit_config(configured["remote"], {"exradius.yaml": text})
+    cluster.tool_reports = {"docs": {"ok": True, "tools": TOOLS}}
+    vid = await new_verification(sessions, configured["project"].id)
+    await verify(verifier, vid)
+    verification = await get(sessions, vid)
+    assert verification.state == "passed", verification.error
+    assert {s.get("environment") for s in verification.steps} == {None, "development", "tools", "empty"}
+    assert len(cluster.created) == 3
+    assert len({obj["metadata"]["name"] for obj in cluster.created}) == 3
+    assert len(cluster.deleted) == 3
+    development, tools, empty = [obj["spec"] for obj in cluster.created]
+    assert development["services"][0]["name"] == "redis"
+    assert tools["services"] == empty["services"] == []
+    assert tools["workstation"]["setup"] == empty["workstation"]["setup"] == []
+    assert verification.config["connections"] == {}
+    async with sessions() as session:
+        tool_rows = (await session.scalars(select(ConnectionTools))).all()
+        assert len(tool_rows) == 2
+        assert len({row.connection for row in tool_rows}) == 2
+        assert all(row.tools == TOOLS for row in tool_rows)
+
+
+async def test_missing_secrets_fail_only_the_environment_being_verified(verifier, sessions, cluster, configured):
+    text = """\
+version: 2
+project: {slug: billing-platform}
+secret_store: unavailable
+environments:
+  restricted:
+    env: {TOKEN: '${secret:MISSING}'}
+  minimal: {}
+agents:
+  restricted: {environment: restricted}
+  minimal: {environment: minimal}
+"""
+    commit_config(configured["remote"], {"exradius.yaml": text})
+    vid = await new_verification(sessions, configured["project"].id)
+    await verify(verifier, vid)
+    verification = await get(sessions, vid)
+    assert verification.state == "failed"
+    assert next(s for s in verification.steps if s.get("environment") == "restricted")["state"] == "failed"
+    assert all(s["state"] == "passed" for s in verification.steps if s.get("environment") == "minimal")
+    assert len(cluster.created) == 1
+
+
+def test_empty_environment_does_not_hide_a_failed_runtime():
+    from exradius.worker.run_objects import RunView
+    from exradius.worker.verify import finish_steps
+
+    steps = [{"name": "Prepare workspace", "environment": "minimal", "state": "passed",
+              "started_at": "2026-11-17T10:00:00+00:00", "ended_at": "2026-11-17T10:00:01+00:00", "log": ""}]
+    finish_steps(steps, RunView({"status": {"phase": "Failed", "message": "runner exited with 1"}}))
+    assert steps[-1]["state"] == "failed"
+    assert steps[-1]["environment"] == "minimal"
+    assert steps[-1]["log"] == "runner exited with 1"

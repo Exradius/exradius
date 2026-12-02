@@ -35,30 +35,22 @@ from exradius.resolve import (
 )
 from exradius.schemas.project_config import parse_config
 from exradius.worker.builds import BuildJob, build_jobs, content_hash, image_tag
+from tests.config_factory import compose_config
 from tests.conftest import commit_config, git, make_config_repo
 
 DESIGN_EXAMPLE = """\
-version: 1
-
+version: 2
 project:
   slug: bank
   name: Bank of Anthos
   description: Sample retail bank, Java and Python services.
-
 secret_store: bank-platform
-
 repositories:
-  - name: bank-of-anthos
-    url: https://github.com/acme/bank-of-anthos.git
-    branch: main
-    credential: ${secret:GITHUB_TOKEN}
-    push: true
-
-workstation:
-  image: bank-of-anthos-dev:latest
-  setup:
-    - cp -r /opt/m2 ~/.m2
-
+- name: bank-of-anthos
+  url: https://github.com/acme/bank-of-anthos.git
+  branch: main
+  credential: ${secret:GITHUB_TOKEN}
+  push: true
 services:
   postgres:
     image: postgres:16
@@ -66,42 +58,87 @@ services:
       POSTGRES_USER: app
       POSTGRES_DB: app
       POSTGRES_PASSWORD: ${secret:DB_PASSWORD}
-    ports: [5432]
-    ready: {command: [pg_isready, -U, app]}
+    ports:
+    - 5432
+    ready:
+      command:
+      - pg_isready
+      - -U
+      - app
+notes: 'Python services: uv run pytest in the service directory. Java: mvn test per
+  module.
 
-env:
-  DATABASE_URL: postgres://app:${secret:DB_PASSWORD}@postgres:5432/app
-
-notes: |
-  Python services: uv run pytest in the service directory. Java: mvn test per module.
-
+  '
 connections:
   github:
     catalog: github
-    config: {token: "${secret:GITHUB_TOKEN}"}
+    config:
+      token: ${secret:GITHUB_TOKEN}
   internal-docs:
     command: npx
-    args: ["-y", "@acme/docs-mcp@1.4.2"]
-    env: {DOCS_TOKEN: "${secret:DOCS_TOKEN}"}
+    args:
+    - -y
+    - '@acme/docs-mcp@1.4.2'
+    env:
+      DOCS_TOKEN: ${secret:DOCS_TOKEN}
   tracker:
     url: https://mcp.example.com/mcp
-    headers: {Authorization: "Bearer ${secret:TRACKER_TOKEN}"}
-
+    headers:
+      Authorization: Bearer ${secret:TRACKER_TOKEN}
 agents:
   developer:
     name: Developer
-    role: |
-      You are a software developer on this team.
+    role: 'You are a software developer on this team.
+
+      '
     model: claude-sonnet-5-5
     provider: main
     runtime: claude_code
-    identity: {name: Developer, email: dev-bot@acme.com}
-    connections: [github]
+    identity:
+      name: Developer
+      email: dev-bot@acme.com
+    environment: developer
   scout:
     role: You investigate and report. You never change code.
+    environment: scout
+workstations:
+  default:
+    image: bank-of-anthos-dev:latest
+environments:
+  developer:
+    env:
+      DATABASE_URL: postgres://app:${secret:DB_PASSWORD}@postgres:5432/app
+    setup:
+    - cp -r /opt/m2 ~/.m2
+    workstation: default
+    repositories:
+    - bank-of-anthos
+    services:
+    - postgres
+    connections:
+    - github
+  scout:
+    env:
+      DATABASE_URL: postgres://app:${secret:DB_PASSWORD}@postgres:5432/app
+    setup:
+    - cp -r /opt/m2 ~/.m2
+    workstation: default
+    repositories:
+    - bank-of-anthos
+    services:
+    - postgres
+    connections: []
 """
 
-MINIMAL = "version: 1\nproject: {slug: p}\nagents:\n  a: {}\n"
+MINIMAL = """\
+version: 2
+project: {slug: p}
+agents:
+  a: {environment: a}
+environments:
+  a:
+    connections: []
+"""
 
 
 def errors(text: str, **kwargs) -> list[str]:
@@ -136,36 +173,36 @@ def test_the_design_example_parses():
 def test_minimal_file_and_defaults():
     config = parse_config(MINIMAL).config
     assert config.project.display_name == "p" and config.secret_store is None
-    assert config.repositories == [] and config.services == {} and config.workstation.setup == []
+    assert config.repositories == [] and config.services == {} and config.for_agent("a").workstation.setup == []
     assert config.agents["a"].runtime == "claude_code" and config.agents["a"].role == ""
 
 
 def test_flow_mappings_need_quoted_secrets():
     """``{token: ${secret:X}}`` is not YAML: ``{`` starts a flow mapping."""
     [message] = errors(MINIMAL + "env: {A: ${secret:X}}\n")
-    assert message.startswith("(file): not valid YAML: line 5")
+    assert message.startswith("(file): not valid YAML: line 8")
 
 
 @pytest.mark.parametrize(("text", "message"), [
-    (MINIMAL.replace("version: 1", "version: 2"), "version: must be 1"),
-    (MINIMAL.replace("version: 1\n", ""), "version: required"),
+    (MINIMAL.replace("version: 2", "version: 3"), "version: must be 2"),
+    (MINIMAL.replace("version: 2\n", ""), "version: required"),
     (MINIMAL + "agnets: {}\n", "agnets: unknown key"),
     (MINIMAL.replace("{slug: p}", "{slug: p, owner: me}"), "project.owner: unknown key"),
-    (MINIMAL + "services:\n  db: {image: x, imgae: y}\n", "services.db.imgae: unknown key"),
-    (MINIMAL + "services:\n  db: {image: x, ready: {cmd: [a]}}\n", "services.db.ready.cmd: unknown key"),
-    (MINIMAL + "repositories:\n  - {name: a, url: u, pushh: true}\n", "repositories[0].pushh: unknown key"),
-    (MINIMAL.replace("a: {}", "a: {identity: {mail: x@y}}"), "agents.a.identity.mail: unknown key"),
-    (MINIMAL + "workstation: {image: x, steps: []}\n", "workstation.steps: unknown key"),
+    (compose_config(MINIMAL, "services:\n  db: {image: x, imgae: y}\n"), "services.db.imgae: unknown key"),
+    (compose_config(MINIMAL, "services:\n  db: {image: x, ready: {cmd: [a]}}\n"), "services.db.ready.cmd: unknown key"),
+    (compose_config(MINIMAL, "repositories:\n  - {name: a, url: u, pushh: true}\n"), "repositories[0].pushh: unknown key"),
+    (MINIMAL.replace("a: {environment: a}", "a: {environment: a, identity: {mail: x@y}}"), "agents.a.identity.mail: unknown key"),
+    (compose_config(MINIMAL, "workstation: {image: x, steps: []}\n"), "workstations.default.steps: unknown key"),
     (MINIMAL.replace("{slug: p}", "{slug: Bad_Slug}"), "project.slug: must match ^[a-z][a-z0-9-]*$"),
-    (MINIMAL.replace("agents:\n  a: {}\n", "agents: {}\n"), "agents: at least one agent is required"),
-    (MINIMAL.replace("agents:\n  a: {}\n", ""), "agents: required"),
+    (MINIMAL.replace("agents:\n  a: {environment: a}\n", "agents: {}\n"), "agents: at least one agent is required"),
+    (MINIMAL.replace("agents:\n  a: {environment: a}\n", ""), "agents: required"),
     (MINIMAL + "secret_store: Bad\n", "secret_store: must match ^[a-z][a-z0-9-]*$"),
-    (MINIMAL + "repositories:\n  - {name: a, url: u, push: 'yes'}\n", "repositories[0].push: must be true or false"),
-    (MINIMAL + "env: {A: true}\n", "env.A: write true, false, yes or no in quotes: the value must be a string"),
-    (MINIMAL + "env: {1A: x}\n", "env.1A (key): must match ^[A-Za-z_][A-Za-z0-9_]*$"),
-    (MINIMAL + "services:\n  db: {image: x, ports: [70000]}\n", "services.db.ports[0]: Input should be less than or equal to 65535"),
-    (MINIMAL.replace("a: {}", "a: {runtime: codex}"), "agents.a.runtime: Input should be 'claude_code'"),
-    (MINIMAL.replace("a: {}", "a: {model: 'bad model'}"), "agents.a.model: must match ^[A-Za-z0-9][A-Za-z0-9._:@/\\[\\]-]*$"),
+    (compose_config(MINIMAL, "repositories:\n  - {name: a, url: u, push: 'yes'}\n"), "repositories[0].push: must be true or false"),
+    (compose_config(MINIMAL, "env: {A: true}\n"), "environments.a.env.A: write true, false, yes or no in quotes: the value must be a string"),
+    (compose_config(MINIMAL, "env: {1A: x}\n"), "environments.a.env.1A (key): must match ^[A-Za-z_][A-Za-z0-9_]*$"),
+    (compose_config(MINIMAL, "services:\n  db: {image: x, ports: [70000]}\n"), "services.db.ports[0]: Input should be less than or equal to 65535"),
+    (MINIMAL.replace("a: {environment: a}", "a: {environment: a, runtime: codex}"), "agents.a.runtime: Input should be 'claude_code'"),
+    (MINIMAL.replace("a: {environment: a}", "a: {environment: a, model: 'bad model'}"), "agents.a.model: must match ^[A-Za-z0-9][A-Za-z0-9._:@/\\[\\]-]*$"),
     (MINIMAL + "notes: [a]\n", "notes: must be a string"),
     ("- a\n", "(file): must be a mapping with version, project and agents"),
 ])
@@ -174,27 +211,27 @@ def test_structure_errors_carry_the_yaml_path(text, message):
 
 
 def test_numbers_become_strings():
-    config = parse_config(MINIMAL + "env: {PORT: 5432, RATIO: 1.5}\nrepositories:\n  - {name: a, url: u, branch: 2.0}\n").config
-    assert config.env == {"PORT": "5432", "RATIO": "1.5"} and config.repositories[0].branch == "2.0"
+    config = parse_config(compose_config(MINIMAL, "env: {PORT: 5432, RATIO: 1.5}\nrepositories:\n  - {name: a, url: u, branch: 2.0}\n")).config
+    assert config.for_agent("a").env == {"PORT": "5432", "RATIO": "1.5"} and config.repositories[0].branch == "2.0"
 
 
 def test_duplicate_keys_are_errors():
     [message] = errors(MINIMAL + "  a: {}\n")
-    assert message == "(file): not valid YAML: line 5, column 3: duplicate key 'a'"
+    assert message == "(file): not valid YAML: line 8, column 3: duplicate key 'a'"
     assert errors(MINIMAL + "env:\n  X: 1\n  X: 2\n")[0].endswith("duplicate key 'X'")
 
 
 def test_duplicate_names():
-    text = MINIMAL + "repositories:\n  - {name: app, url: u}\n  - {name: app, url: v}\n"
+    text = compose_config(MINIMAL, "repositories:\n  - {name: app, url: u}\n  - {name: app, url: v}\n")
     assert errors(text) == ["repositories[1].name: duplicate repository name 'app'"]
-    text = MINIMAL.replace("a: {}", "a: {connections: [x, x]}") + "connections:\n  x: {url: 'http://x'}\n"
-    assert errors(text) == ["agents.a.connections[1]: 'x' is listed twice"]
+    text = MINIMAL.replace("connections: []", "connections: [x, x]") + "connections:\n  x: {url: 'http://x'}\n"
+    assert errors(text) == ["environments.a.connections[1]: 'x' is listed twice"]
 
 
 @pytest.mark.parametrize(("extra", "path"), [
     ("notes: ${secret:A}\n", "notes"),
-    ("workstation:\n  setup: ['echo ${secret:A}']\n", "workstation.setup[0]"),
-    ("workstation:\n  image: ${secret:A}\n", "workstation.image"),
+    ("workstation:\n  setup: ['echo ${secret:A}']\n", "environments.a.setup[0]"),
+    ("workstation:\n  image: ${secret:A}\n", "workstations.default.image"),
     ("services:\n  db: {image: '${secret:A}'}\n", "services.db.image"),
     ("services:\n  db: {image: x, ready: {command: ['${secret:A}']}}\n", "services.db.ready.command[0]"),
     ("repositories:\n  - {name: a, url: 'https://${secret:A}@h/x'}\n", "repositories[0].url"),
@@ -202,54 +239,52 @@ def test_duplicate_names():
     ("connections:\n  c: {url: 'http://h/${secret:A}'}\n", "connections.c.url"),
 ])
 def test_secrets_only_in_their_places(extra, path):
-    text = MINIMAL.replace("a: {}", "a: {role: '${secret:R}'}") + "secret_store: s\n" + extra
+    text = compose_config(MINIMAL.replace("a: {environment: a}", "a: {environment: a, role: '${secret:R}'}"), "secret_store: s\n" + extra)
     found = errors(text)
     assert f"{path}: secrets are not allowed here" in found
     assert "agents.a.role: secrets are not allowed here" in found
 
 
 def test_secrets_in_allowed_places_are_required_keys():
-    text = MINIMAL + (
-        "secret_store: s\n"
+    text = compose_config(MINIMAL, "secret_store: s\n"
         "repositories:\n  - {name: a, url: u, credential: '${secret:GIT}'}\n"
         "services:\n  db: {image: x, env: {P: '${secret:DB}'}}\n"
         "env: {URL: 'x://${secret:DB}:${secret:EXTRA.v2}@h'}\n"
         "connections:\n"
         "  c1: {catalog: github, config: {token: '${secret:GH}'}}\n"
         "  c2: {command: x, env: {T: '${secret:C2}'}}\n"
-        "  c3: {url: 'http://h', headers: {A: 'Bearer ${secret:C3}'}}\n"
-    )
+        "  c3: {url: 'http://h', headers: {A: 'Bearer ${secret:C3}'}}\n")
     result = parse_config(text)
     assert result.errors == [] and result.required_keys == ["C2", "C3", "DB", "EXTRA.v2", "GH", "GIT"]
 
 
 def test_malformed_and_storeless_references():
-    assert errors(MINIMAL + "secret_store: s\nenv: {A: '${secret:has space}'}\n") == [
-        "env.A: malformed secret reference; write ${secret:NAME} with a NAME of letters, digits, '_', '.' and '-'"
+    assert errors(compose_config(MINIMAL, "secret_store: s\nenv: {A: '${secret:has space}'}\n")) == [
+        "environments.a.env.A: malformed secret reference; write ${secret:NAME} with a NAME of letters, digits, '_', '.' and '-'"
     ]
-    assert errors(MINIMAL + "env: {A: '${secret:X}', B: '${secret:Y}'}\n") == [
+    assert errors(compose_config(MINIMAL, "env: {A: '${secret:X}', B: '${secret:Y}'}\n")) == [
         "secret_store: required, because the file references secrets (X, Y)"
     ]
 
 
 def test_repository_rules():
-    assert errors(MINIMAL + "repositories:\n  - {name: a, url: u, push: true}\n") == ["repositories[0].push: needs a credential"]
-    assert warnings(MINIMAL + "repositories:\n  - {name: a, url: u, credential: ghp_literal}\n") == [
+    assert errors(compose_config(MINIMAL, "repositories:\n  - {name: a, url: u, push: true}\n")) == ["repositories[0].push: needs a credential"]
+    assert warnings(compose_config(MINIMAL, "repositories:\n  - {name: a, url: u, credential: ghp_literal}\n")) == [
         "repositories[0].credential: written in the file; use ${secret:NAME}"
     ]
-    assert "repositories[0].name: must match ^[A-Za-z0-9][A-Za-z0-9._-]*$" in errors(MINIMAL + "repositories:\n  - {name: ../x, url: u}\n")
+    assert "repositories[0].name: must match ^[A-Za-z0-9][A-Za-z0-9._-]*$" in errors(compose_config(MINIMAL, "repositories:\n  - {name: ../x, url: u}\n"))
 
 
 def test_service_rules():
     def service_errors(block: str, repos: str = "") -> list[str]:
-        return errors(MINIMAL + repos + "services:\n" + block)
+        return errors(compose_config(MINIMAL, repos + "services:\n" + block))
 
     assert service_errors("  api: {image: x}\n") == ["services.api: the name 'api' is reserved"]
     assert service_errors("  exradius-db: {image: x}\n") == ["services.exradius-db: the name 'exradius-db' is reserved"]
     assert service_errors("  workstation: {image: x}\n") == ["services.workstation: the name 'workstation' is reserved"]
-    assert service_errors("  Db: {image: x}\n") == ["services.Db: service names must match ^[a-z][a-z0-9-]*$"]
+    assert service_errors("  Db: {image: x}\n") == ["environments.a.services[0]: must match ^[a-z][a-z0-9-]*$"]
     assert service_errors("  app: {image: x}\n", "repositories:\n  - {name: app, url: u}\n") == [
-        "services.app: the name 'app' is also a repository folder"
+        "environments.a.services.app: the name 'app' is also a repository folder"
     ]
     assert service_errors("  db: {ports: [1]}\n") == ["services.db: needs image or dockerfile"]
     assert service_errors("  db: {image: x, dockerfile: D}\n") == ["services.db: give image or dockerfile, not both"]
@@ -257,7 +292,7 @@ def test_service_rules():
     assert service_errors("  db: {image: x, ports: [1, 1]}\n") == ["services.db.ports: ports must be unique"]
     assert service_errors("  db: {image: x, ready: {}}\n") == ["services.db.ready: give exactly one of command or tcp"]
     assert service_errors("  db: {image: x, ready: {tcp: 1, command: [a]}}\n") == ["services.db.ready: give exactly one of command or tcp"]
-    assert parse_config(MINIMAL + "services:\n  db: {image: x, ready: {tcp: 5432}}\n").config.services["db"].ready.tcp == 5432
+    assert parse_config(compose_config(MINIMAL, "services:\n  db: {image: x, ready: {tcp: 5432}}\n")).config.services["db"].ready.tcp == 5432
 
 
 def tree(**entries: str):
@@ -266,31 +301,31 @@ def tree(**entries: str):
 
 
 def test_dockerfile_paths_stay_inside_the_repository():
-    station = MINIMAL + "workstation: {dockerfile: %s}\n"
-    assert errors(station % "/etc/Dockerfile") == ["workstation.dockerfile: must be a relative path inside the repository (no '..')"]
+    station = MINIMAL + "workstations:\n  default: {dockerfile: '%s'}\n"
+    assert errors(station % "/etc/Dockerfile") == ["workstations.default.dockerfile: must be a relative path inside the repository (no '..')"]
     assert errors(station % "../Dockerfile", config_dir=".exradius") == [
-        "workstation.dockerfile: must be a relative path inside the repository (no '..')"
+        "workstations.default.dockerfile: must be a relative path inside the repository (no '..')"
     ]
-    assert errors(MINIMAL + "workstation: {dockerfile: D, context: ../x}\n") == [
-        "workstation.context: must be a relative path inside the repository (no '..')"
+    assert errors(compose_config(MINIMAL, "workstation: {dockerfile: D, context: ../x}\n")) == [
+        "workstations.default.context: must be a relative path inside the repository (no '..')"
     ]
     lookup = tree(**{"docker": "tree", "docker/ws.Dockerfile": "blob", "link": "link", "file": "blob"})
-    assert errors(station % "docker/missing", lookup=lookup) == ["workstation.dockerfile: docker/missing does not exist in the repository"]
+    assert errors(station % "docker/missing", lookup=lookup) == ["workstations.default.dockerfile: docker/missing does not exist in the repository"]
     assert errors(station % "link/Dockerfile", lookup=tree(**{"link/Dockerfile": "link", "link": "link"})) == [
-        "workstation.dockerfile: link/Dockerfile is or passes through a symlink",
-        "workstation.context: link is or passes through a symlink",
+        "workstations.default.dockerfile: link/Dockerfile is or passes through a symlink",
+        "workstations.default.context: link is or passes through a symlink",
     ]
-    assert errors(station % "docker", lookup=lookup) == ["workstation.dockerfile: docker is not a file"]
-    assert errors(MINIMAL + "workstation: {dockerfile: docker/ws.Dockerfile, context: file}\n", lookup=lookup) == [
-        "workstation.context: file is not a directory"
+    assert errors(station % "docker", lookup=lookup) == ["workstations.default.dockerfile: docker is not a file"]
+    assert errors(compose_config(MINIMAL, "workstation: {dockerfile: docker/ws.Dockerfile, context: file}\n"), lookup=lookup) == [
+        "workstations.default.context: file is not a directory"
     ]
 
 
 def test_build_paths_are_stored_from_the_repository_root():
     lookup = tree(**{".exradius": "tree", ".exradius/ws.Dockerfile": "blob", ".exradius/db": "tree",
                      ".exradius/db/Dockerfile": "blob", "": "tree"})
-    text = MINIMAL + "workstation: {dockerfile: ./ws.Dockerfile}\nservices:\n  db: {dockerfile: db/Dockerfile, context: .}\n"
-    config = parse_config(text, config_dir=".exradius", lookup=lookup).config
+    text = compose_config(MINIMAL, "workstation: {dockerfile: ./ws.Dockerfile}\nservices:\n  db: {dockerfile: db/Dockerfile, context: .}\n")
+    config = parse_config(text, config_dir=".exradius", lookup=lookup).config.for_agent("a")
     assert (config.workstation.dockerfile, config.workstation.context) == (".exradius/ws.Dockerfile", ".exradius")
     assert (config.services["db"].dockerfile, config.services["db"].context) == (".exradius/db/Dockerfile", ".exradius")
     assert build_jobs(config) == [BuildJob("workstation", ".exradius/ws.Dockerfile", ".exradius"),
@@ -300,7 +335,7 @@ def test_build_paths_are_stored_from_the_repository_root():
 
 def test_connection_rules():
     def conn_errors(block: str) -> list[str]:
-        return errors(MINIMAL + "secret_store: s\nconnections:\n" + block)
+        return errors(compose_config(MINIMAL, "secret_store: s\nconnections:\n" + block))
 
     assert conn_errors("  x: {command: a, url: b}\n") == ["connections.x: give exactly one of catalog, command or url"]
     assert conn_errors("  x: {args: [a]}\n") == ["connections.x: give exactly one of catalog, command or url"]
@@ -323,20 +358,20 @@ def test_connection_rules():
     assert conn_errors("  x: {catalog: fetch, config: {a: b}}\n") == [
         "connections.x.config.a: unknown config key for catalog fetch (known: none)"
     ]
-    assert errors(MINIMAL.replace("a: {}", "a: {connections: [nope]}")) == ["agents.a.connections[0]: no connection named 'nope'"]
-    assert errors(MINIMAL + "  Bad: {}\n") == ["agents.Bad: agent names must match ^[a-z][a-z0-9-]*$"]
+    assert errors(MINIMAL.replace("connections: []", "connections: [nope]")) == ["environments.a.connections[0]: no connection named 'nope'"]
+    assert errors(MINIMAL.replace("agents:\n", "agents:\n  Bad: {environment: a}\n")) == ["agents.Bad: agent names must match ^[a-z][a-z0-9-]*$"]
     # ``type`` from mcpServers blocks is accepted and ignored.
     config = parse_config(MINIMAL + "connections:\n  x: {type: http, url: 'http://h'}\n").config
     assert config.connection_definition("x")["transport"] == "http"
 
 
 def test_launchers_on_the_default_workstation_are_warnings():
-    text = MINIMAL + "connections:\n  fs: {catalog: filesystem}\n  docs: {command: uvx, args: [docs-mcp@1.0.0]}\n  web: {url: 'http://h'}\n"
+    text = MINIMAL.replace("connections: []", "connections: [fs, docs, web]") + "connections:\n  fs: {catalog: filesystem}\n  docs: {command: uvx, args: [docs-mcp@1.0.0]}\n  web: {url: 'http://h'}\n"
     assert warnings(text) == [
-        "connections.fs: needs npx, which the default workstation image does not have",
-        "connections.docs: needs uvx, which the default workstation image does not have",
+        "environments.a.connections.fs: needs npx, which the default workstation image does not have",
+        "environments.a.connections.docs: needs uvx, which the default workstation image does not have",
     ]
-    assert warnings(text + "workstation: {image: node:22}\n") == []
+    assert warnings(compose_config(text, "workstation: {image: node:22}\n")) == []
 
 
 # The catalog and resolution -----------------------------------------------------------------------
@@ -366,9 +401,9 @@ def test_connection_specs_resolve_from_the_store():
     assert agent_connection_specs(config, "scout", secrets) == []
     assert connection_view(config.connection_definition("tracker"))["headers"] == {"Authorization": "Bearer $TRACKER_TOKEN"}
     with pytest.raises(MissingSecret, match="missing secret TRACKER_TOKEN in store bank-platform"):
-        config.agents["scout"].connections.append("tracker")
+        config.environments["scout"].connections.append("tracker")
         agent_connection_specs(config, "scout", secrets)
-    env = workstation_environment(config, secrets)
+    env = workstation_environment(config.for_agent("developer"), secrets)
     assert env == {"DB_PASSWORD": "pw", "DATABASE_URL": "postgres://app:pw@postgres:5432/app"}
     [repo] = repo_specs(config, secrets)
     assert (repo.auth, repo.push_allowed, repo.branch) == ("ghp_1", True, "main")
@@ -406,7 +441,7 @@ def test_git_hosts_and_auth():
 
 
 def test_read_snapshot_finds_the_file_and_round_trips(tmp_path):
-    remote = make_config_repo(tmp_path, {".exradius/exradius.yaml": MINIMAL + "env: {A: '${secret:X}'}\nsecret_store: s\n"})
+    remote = make_config_repo(tmp_path, {".exradius/exradius.yaml": compose_config(MINIMAL, "env: {A: '${secret:X}'}\nsecret_store: s\n")})
     data = tmp_path / "data"
     project_id = uuid.uuid4()
     snapshot = read_snapshot(data, project_id, str(remote))

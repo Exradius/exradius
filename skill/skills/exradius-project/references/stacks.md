@@ -5,6 +5,11 @@ Read the rows of the project's languages, then pitfalls.md for the cache paths a
 network.md for the hosts. Versions are examples: take the project's own from CI and its
 lockfiles. A row that says "one project" has been proven once; the check is the judge.
 
+The rows are for an environment that installs and runs the code. `env`, setup and
+`cache` in them are that environment's keys (`environments.<name>.env`, ...); the image
+is a `workstations` entry the environment selects. An environment that only reads the
+source, or works with tools alone, needs none of it and can run in the default image.
+
 ## Languages
 
 | Stack | Workstation image | What the image and `env` need |

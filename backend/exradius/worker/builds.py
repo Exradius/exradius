@@ -36,7 +36,7 @@ from exradius.config import Settings
 from exradius.crypto import hash_token, new_run_token
 from exradius.db import SessionFactory
 from exradius.models import ImageBuild, utcnow
-from exradius.schemas.project_config import ProjectConfig, build_paths
+from exradius.schemas.project_config import ExecutionPlan, build_paths
 from exradius.storage import ObjectStore
 from exradius.worker.kube import API_VERSION, Cluster
 
@@ -102,7 +102,7 @@ class Images:
     services: dict[str, str] = field(default_factory=dict)
 
 
-def build_jobs(config: ProjectConfig) -> list[BuildJob]:
+def build_jobs(config: ExecutionPlan) -> list[BuildJob]:
     jobs = []
     items = [(WORKSTATION, config.workstation), *config.services.items()]
     for name, item in items:
@@ -319,7 +319,7 @@ class ImageBuilder:
         except Exception:  # noqa: BLE001 - it goes with the Build anyway
             log.exception("could not delete the Secret of Build %s", obj["metadata"]["name"])
 
-    async def images(self, project_id: uuid.UUID, project_slug: str, commit: str, config: ProjectConfig, *,
+    async def images(self, project_id: uuid.UUID, project_slug: str, commit: str, config: ExecutionPlan, *,
                      wanted: Wanted | None = None) -> Images:
         """Every image a run of this config needs; builds what is missing."""
         built = {

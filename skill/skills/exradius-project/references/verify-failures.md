@@ -16,6 +16,11 @@ Decide first whose problem it is. Three kinds of failure look alike:
 
 ## By step
 
+Verify checks every environment of the file, one after the other, each with its own steps:
+every step below "Read config" carries the name of its environment. An environment that
+fails does not stop the others from being checked; the verification fails when any of
+them does. Reproduce a failure with `check.sh --environment <that name>`.
+
 ### Read config
 
 | Log | Cause | Fix |
@@ -23,9 +28,15 @@ Decide first whose problem it is. Three kinds of failure look alike:
 | `<path>: unknown key`, `must match ...`, `must be a string` | the file breaks the schema | `check.sh --validate` shows the same errors; schema.md has the rule |
 | `secret_store: required, because the file references secrets` | a `${secret:...}` and no `secret_store` | name the store |
 | "Secret store X does not exist", `missing secret NAME in store X` | the store or a key is not there yet | the admin creates the store and fills the key; Verify reruns by itself once the keys are in |
-| `secrets are not allowed here` | a `${secret:...}` outside the allowed places | move it into `env` or the service's `env` and read it as `$NAME` |
+| `secrets are not allowed here` | a `${secret:...}` outside the allowed places | move it into `environments.<name>.env` or the service's `env` and read it as `$NAME` |
 | `<path>.dockerfile: ... does not exist in the repository` | the file is not committed, or the path is relative to the wrong directory | paths are relative to `exradius.yaml`'s own directory; commit and push |
 | `bridges/jira.yaml: ...` (a warning) | the bridge's file is malformed | the project still runs; fix the file (schema.md, "Bridge files") |
+
+### Resolve environment *name*
+
+| Log | Cause | Fix |
+|---|---|---|
+| `missing secret NAME in store X` | a key this environment references (its `env`, a selected service, repository or connection) is not in the store | the admin fills the key; the other environments are still checked, and tasks for agents of an environment whose keys are there still run |
 
 ### Build workstation, Build service *name*
 
@@ -70,17 +81,17 @@ Decide first whose problem it is. Three kinds of failure look alike:
 | `<tool>: not found` (exit 127) | the workstation image lacks it | the Dockerfile; the check's "Check workstation image" lists what is on PATH |
 | a lockfile or `packageManager` error | the tool in the image is older or newer than the lockfile | pin the version the repository asks for (pitfalls.md) |
 | "Read-only file system", "Permission denied" outside the home | the command installs into the image at run time | move it into the Dockerfile |
-| exit 137, "exceeded the workstation's declared memory" | the step's peak is over `resources.memory` | raise it, or lower the step's parallelism |
+| exit 137, "exceeded the workstation's declared memory" | the step's peak is over the environment's `resources.memory` | raise it, or lower the step's parallelism |
 | "connection timed out", "network is unreachable", a name that does not resolve | the tool ignores the proxy variables | give it its own proxy setting (network.md) |
 | "resolves to a private or cluster-internal address" | an internal mirror or registry | the admin's `egress.allowPrivate` |
-| a 401 or 403 from a package registry | a private registry without its token | a store key in `env` (network.md, "Private package registries") |
+| a 401 or 403 from a package registry | a private registry without its token | a store key in the environment's `env` (network.md, "Private package registries") |
 
 ### List tools *connection*
 
 | Log | Cause | Fix |
 |---|---|---|
 | `npx: not found`, `uvx: not found` | the connection's launcher is not in the workstation image | install Node or uv in the Dockerfile |
-| "not on this task's network allowlist" | a custom stdio connection reaches a host nobody listed | `network.allow` |
+| "not on this task's network allowlist" | a custom stdio connection reaches a host nobody listed | the environment's `network.allow` |
 | 401 from the server | the connection's token | the store key and its scopes |
 | no answer within 50 seconds | the server needs something it does not have (a variable, a reachable host) | run its command by hand in the workstation with `check.sh --run` |
 
@@ -91,7 +102,7 @@ the tests, call the model with a real ticket, or push. What shows up only in a t
 
 | Seen in the task | Cause | Fix |
 |---|---|---|
-| the result says a download or an install was refused; the task page's Network tab lists a host | the agent phase's allowlist | add the host to `network.allow` when the agent should reach it |
+| the result says a download or an install was refused; the task page's Network tab lists a host | the agent phase's allowlist | add the host to its environment's `network.allow` when the agent should reach it |
 | the agent reports tests could not run ("Cannot connect to the Docker daemon") | tests that start containers | model what they start as `services`; say in `notes` which tests stay for CI |
 | the agent ran the wrong command, or none | `notes` do not say how to run the checks, or name a command that does not work in a run | prove each command with `check.sh --run '<command>'`, then write it into `notes` |
 | the agent could not start the application, or spent the task finding out how | the setup covers the tests only: a service, a program or the start commands are missing | running-the-app.md: add what the start needs, prove it with `--run-file`, write it into `notes` |

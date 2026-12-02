@@ -6,37 +6,44 @@ What the proxy lets through depends on the phase.
 
 | Phase | Containers | Reaches |
 |---|---|---|
-| setup | cloning, the services while setup runs, every `workstation.setup` command; image builds too | any public host |
-| agent | the agent's session, and the services from then on | its model, the project's repositories (git only), its connections, the install's own list, and `network.allow` |
+| setup | cloning, the services while setup runs, every `environments.<name>.setup` command; image builds too | any public host |
+| agent | the agent's session, and the services from then on | its model, the environment's selected repositories (git only), its connections, the install's own list, and `network.allow` |
 
 So a config whose setup downloads everything passes Verify, and the agent still gets a
-`403` the first time it needs a host nobody listed. `network.allow` is where the project
-says what the agent may reach.
+`403` the first time it needs a host nobody listed. `network.allow` is where an
+environment says what its agents may reach; each environment has its own list, and an
+environment without one adds nothing.
+
+`env`, `setup`, `cache`, `resources.memory` and `network.allow` are written here by their
+short names: each is a key of the environment being configured
+(`environments.<name>.env`, ...), never a key at the root of the file.
 
 ## What needs no entry
 
 - **The services**: they are on the run's `localhost`.
 - **The model**: Exradius routes it; no pod holds the key.
-- **The repositories in `repositories`**: git fetches and pushes go through a route that
+- **The repositories the environment selects**: git fetches and pushes go through a route that
   adds the credential (a push only with `push: true`). Only git: a release download or an
   API call to the same host (`github.com`, `api.github.com`) is an ordinary request and
   needs an entry.
-- **Connections the agent lists**: a catalog entry brings its own hosts (the registry its
+- **Connections selected by the environment**: a catalog entry brings its own hosts (the registry its
   launcher downloads it from and the service's API; `gitlab` its `api_url`, `jira` its
   `url`), and a custom `url` connection its URL's host. A custom `command` connection
   brings none: list what it reaches.
 - **Hosts the admin allowed for every project** (the install's `egress.allow`). The
   developer usually does not know them; assume none and say so in the README.
 
-## Writing `network.allow`
+## Writing `environments.<name>.network.allow`
 
 ```yaml
-network:
-  allow:
-    - registry.npmjs.org
-    - pypi.org
-    - files.pythonhosted.org
-    - '*.example-cdn.com'         # quoted: a leading * is YAML alias syntax
+environments:
+  development:
+    network:
+      allow:
+        - registry.npmjs.org
+        - pypi.org
+        - files.pythonhosted.org
+        - '*.example-cdn.com'  # quoted: a leading * is YAML alias syntax
 ```
 
 Host names or IPv4 addresses; `*.name` for every name below it (not the name itself). No
@@ -142,10 +149,13 @@ which is where a developer finds the entry a failed task was missing.
   public), name them in the README's "Ask the admin" section, and pass them to the check
   with `--allow-private`.
 - **Only HTTP and HTTPS.** Anything else cannot leave the pod: an external Postgres or
-  Redis, SMTP, an SSH remote. A database the tests need is a `services` entry, not an
-  external host. Repository URLs must be `https://`; rewrite `git@host:owner/repo.git`
+  Redis, SMTP, an SSH remote. A database the tests need is usually a `services` entry
+  selected by the environment. An existing one outside the run (a shared staging
+  database) is the application's own client connection, configured in the environment's
+  `env`; it works only where the admin's infrastructure lets run pods reach that address,
+  which no key of the file grants: name it in the README's "Ask the admin" section. Repository URLs must be `https://`; rewrite `git@host:owner/repo.git`
   as `https://host/owner/repo.git`. The same holds for a connection that talks to a
-  database: it reaches one in `services`, not one outside the run.
+  database: it reaches one in `services`, and one outside the run only under that same condition.
 - **Tools that ignore the proxy variables.** Every container, the services included,
   gets `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` (and lower case), `YARN_HTTP_PROXY` and
   `YARN_HTTPS_PROXY` (Yarn 2+ reads only those), and `JAVA_TOOL_OPTIONS` with Java's

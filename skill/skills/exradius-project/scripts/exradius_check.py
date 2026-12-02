@@ -4,13 +4,15 @@ Docker CLI alone and no Exradius installed.
 
     exradius_check.py [options] <config dir or exradius.yaml>
 
-Steps, in Verify's order: read and validate exradius.yaml (and print the hosts the agent
-phase may reach); build the workstation and the service images; check the workstation image
+Steps, in Verify's order: read and validate exradius.yaml, every environment of it (and
+print the hosts the agent phase may reach); then, for the environment ``--environment``
+names (the only one when the file has one), with nothing but what it selects: build the
+workstation and the service images; check the workstation image
 (glibc, sh, bash, git); check that the stdio connections' commands are in it; put the code
 repositories under /work; start the egress proxy; start the services and wait until they
 are ready; run every setup command in the workstation under the run's conditions (with
-``resources.memory`` as its memory limit and ``workstation.cache`` mounted from a local
-cache directory that persists between checks); switch the proxy to the agent phase and run
+the environment's ``resources.memory`` as its memory limit and its ``cache`` folders mounted
+from a local cache directory that persists between checks); switch the proxy to the agent phase and run
 each ``--run`` command and ``--run-file`` script the same way (all of them, once setup has
 passed); summarise each step's peak memory, the disk the run used and what the proxy saw;
 stop and remove everything but the cache. Failing steps are printed with their output.
@@ -59,8 +61,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-CONFIG_VERSION = 1
-"""The exradius.yaml version this check (and the skill) understands."""
+CONFIG_VERSION = 2
 
 # ---------------------------------------------------------------------------------------
 # YAML (the subset exradius.yaml needs; YAML 1.1 scalar rules, as PyYAML's safe loader)
@@ -598,7 +599,7 @@ def load_yaml(text):
 
 
 # ---------------------------------------------------------------------------------------
-# The exradius.yaml schema (version 1) and its rules
+# The exradius.yaml schema (version 2) and its rules
 # ---------------------------------------------------------------------------------------
 
 SECRET_REF = re.compile(r"\$\{secret:([A-Za-z0-9_.\-]+)\}")
@@ -619,7 +620,7 @@ MEMORY_MIN = 6 * 1024 ** 2
 """The smallest memory a container can be given."""
 CACHE_FORBIDDEN = ("/", "/home", "/home/runner", "/tmp", "/etc", "/usr", "/bin", "/lib", "/var", "/opt")
 CACHE_FORBIDDEN_UNDER = ("/work", "/exradius", "/opt/exradius", "/proc", "/sys", "/dev", "/etc/passwd", "/etc/group")
-"""``workstation.cache`` entries may not be the first set of paths, nor be or lie under the
+"""``environments.<name>.cache`` entries may not be the first set of paths, nor be or lie under the
 second: the project directory, Exradius's own mounts, the kernel's file systems and the
 generated identity files (docs/run-environment.md §5; ``cache_problem`` in Exradius)."""
 NPM = ("registry.npmjs.org",)
@@ -681,7 +682,7 @@ PYPI_EXACT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(?:\[[^\]]*\])?\s*===?\s*[A
 SECRET_PLACES = (
     ("repositories", int, "credential"),
     ("services", str, "env", str),
-    ("env", str),
+    ("environments", str, "env", str),
     ("connections", str, "config", str),
     ("connections", str, "env", str),
     ("connections", str, "headers", str),
@@ -751,7 +752,7 @@ def memory_bytes(text):
 
 
 def cache_target(text):
-    """The container path of a ``workstation.cache`` entry, or ``(None, reason)``."""
+    """The container path of a ``environments.<name>.cache`` entry, or ``(None, reason)``."""
     if "\x00" in text or "\\" in text or "\n" in text:
         return None, "must be a plain path"
     if text.startswith("~/"):
@@ -887,7 +888,7 @@ def connection_hosts(conn):
 
 
 def used_connections(cfg):
-    """Every connection some agent lists, in the file's order (``network.agent_connections``
+    """Every connection of the selected environment, in the file's order (``network.agent_connections``
     without an agent: what a verify Run lists the tools of)."""
     return [name for name in cfg.connections if any(name in names for names in cfg.agent_connections.values())]
 
@@ -1094,27 +1095,153 @@ class Config(object):
         self.agent_connections = {}  # agent slug -> the connection names it lists
         self.connections = {}  # name -> dict: catalog, config, command, args, env, url, headers
         self.network_allow = []  # network.allow, as written
+        self.environments = {}  # environment name -> validated execution config
+        self.environment = None
+
+
+def environment_config(raw, name):
+    """Select the resources for a local environment check."""
+    environment = raw["environments"][name]
+    repositories = {repo["name"]: repo for repo in raw.get("repositories", [])}
+    workstation = dict(raw.get("workstations", {}).get(environment.get("workstation"), {}))
+    workstation.update(setup=environment.get("setup", []), cache=environment.get("cache", []))
+    agents = {slug: dict(agent)
+              for slug, agent in raw["agents"].items() if agent.get("environment") == name}
+    return {
+        "project": raw["project"], "secret_store": raw.get("secret_store"),
+        "notes": raw.get("notes", ""), "workstation": workstation,
+        "repositories": [repositories[key] for key in environment.get("repositories", [])],
+        "services": {key: raw["services"][key] for key in environment.get("services", [])},
+        "connections": {key: raw["connections"][key] for key in environment.get("connections", [])},
+        "env": environment.get("env", {}), "network": environment.get("network", {}),
+        "resources": environment.get("resources", {}),
+        "agents": agents or {"verify": {"environment": name}},
+    }
 
 
 def validate(raw, config_dir="", lookup=None):
-    """``(Config or None, errors, warnings)``. ``config_dir`` is the file's directory from
-    the repository root; ``lookup(path)`` says what a repository path is: "file", "dir",
-    "link" (a symlink on the way) or None."""
-    v = Validator()
-    warnings = []
+    """Validate the project catalogs and each isolated environment."""
     if not isinstance(raw, dict):
         return None, ["(file): must be a mapping with version, project and agents"], [], []
+    v = Validator()
+    if "version" in raw and (type(raw["version"]) is not int or raw["version"] != CONFIG_VERSION):
+        v.err(("version",), "must be 2")
+    top = ("version", "project", "secret_store", "repositories", "workstations", "services",
+           "notes", "connections", "agents", "environments")
+    v.mapping((), raw, top, required=("version", "project", "agents", "environments"))
+    required = scan_secrets(raw, v.errors)
+    if required and not raw.get("secret_store"):
+        v.err(("secret_store",), "required, because the file references secrets (%s)" % ", ".join(required))
+    base = {key: value for key, value in raw.items() if key in ("project", "secret_store", "repositories", "connections", "notes")}
+    base.update(agents={"verify": {"environment": "check"}})
+    cfg, errors, warnings, _ = _validate_plan(base, config_dir, lookup, check_secrets=False, check_launchers=False)
+    v.errors.extend(errors)
+    catalogs = {}
+    for field in ("services", "workstations", "environments", "agents"):
+        catalog = raw.get(field, {})
+        if not isinstance(catalog, dict):
+            v.err((field,), "must be a mapping")
+            catalog = {}
+        catalogs[field] = catalog
+        if field in ("workstations", "environments"):  # services and agents: _validate_plan
+            for name in catalog:
+                if not isinstance(name, str):
+                    v.errors.append("%s (key): must be a string" % fmt_path((field, name)))
+                elif not NAME.match(name) or len(name) > 63:
+                    v.errors.append("%s (key): must match %s" % (fmt_path((field, name)), NAME.pattern))
+    for field in ("environments", "agents"):
+        if isinstance(raw.get(field), dict) and not catalogs[field]:
+            v.err((field,), "at least one %s is required" % ("environment" if field == "environments" else "agent"))
+    for name, service in catalogs["services"].items():
+        _, errors, _, _ = _validate_plan({"project": {"slug": "check"}, "secret_store": "check",
+                                    "services": {name: service}, "agents": {"verify": {"environment": "check"}}}, config_dir, lookup)
+        v.errors.extend(errors)
+    for name, image in catalogs["workstations"].items():
+        before = len(v.errors)
+        if v.mapping(("workstations", name), image, ("image", "dockerfile", "context")) is None:
+            continue
+        if len(v.errors) != before:
+            continue
+        if not (image.get("image") or image.get("dockerfile")):
+            v.err(("workstations", name), "needs image or dockerfile")
+            continue
+        _, errors, _, _ = _validate_plan({"project": {"slug": "check"}, "workstation": image,
+                                    "agents": {"verify": {"environment": "check"}}}, config_dir, lookup)
+        v.errors.extend("workstations.%s%s" % (name, error[len("workstation"):]) for error in errors)
+    for slug, agent in catalogs["agents"].items():
+        keys = ("name", "role", "model", "provider", "runtime", "identity", "environment")
+        if v.mapping(("agents", slug), agent, keys, required=("environment",)) is None:
+            continue
+        name = None
+        if "environment" in agent:
+            name = v.text(("agents", slug, "environment"), agent["environment"], NAME, max_len=63)
+        if name is not None and catalogs["environments"] and name not in catalogs["environments"]:
+            v.err(("agents", slug, "environment"), "no environment named %r" % name)
+        _, errors, _, _ = _validate_plan({"project": {"slug": "check"}, "agents": {
+            slug: agent}}, config_dir, lookup)
+        v.errors.extend(errors)
+    if v.errors:
+        return None, _unique(v.errors), warnings, required
+    references = {"repositories": {r.get("name") for r in raw.get("repositories", []) if isinstance(r, dict)}
+                  if isinstance(raw.get("repositories", []), list) else set(),
+                  "services": catalogs["services"], "connections": (raw.get("connections") or {})}
+    for name, environment in catalogs["environments"].items():
+        path = ("environments", name)
+        keys = ("repositories", "workstation", "services", "connections", "setup", "cache", "resources", "env", "network")
+        if v.mapping(path, environment, keys) is None:
+            continue
+        for field, catalog in references.items():
+            selected = v.str_list(path + (field,), environment[field]) if field in environment else []
+            seen = set()
+            for index, key in enumerate(selected):
+                if key in seen:
+                    v.err(path + (field, index), "%r is listed twice" % key)
+                elif key not in catalog:
+                    v.err(path + (field, index), "no %s named %r" % ({"repositories": "repository", "services": "service", "connections": "connection"}[field], key))
+                seen.add(key)
+        if environment.get("workstation") is not None:
+            station = v.text(path + ("workstation",), environment["workstation"], NAME, max_len=63)
+            if station is not None and station not in catalogs["workstations"]:
+                v.err(path + ("workstation",), "no workstation named %r" % station)
+    if v.errors:
+        return None, _unique(v.errors), warnings, required
+    for name in catalogs["environments"]:
+        plan, errors, own_warnings, _ = _validate_plan(environment_config(raw, name), config_dir, lookup, check_secrets=False)
+        v.errors.extend("environments.%s.%s" % (name, error.replace("workstation.cache", "cache").replace("workstation.setup", "setup")) for error in errors)
+        warnings.extend("environments.%s.%s" % (name, warning) for warning in own_warnings if warning not in warnings)
+        if plan is not None:
+            plan.environment = name
+            cfg.environments[name] = plan
+    cfg.agents = list(raw["agents"])
+    cfg.agent_connections = {slug: raw["environments"][agent["environment"]].get("connections", [])
+                             for slug, agent in raw["agents"].items()}
+    cfg.required_keys = required
+    return (None if v.errors else cfg), _unique(v.errors), warnings, required
+
+
+def _unique(errors):
+    """The errors once each, in order: a definition is read once for the catalog and once
+    per environment that selects it."""
+    seen = set()
+    out = []
+    for error in errors:
+        key = "secret_store: required" if error.startswith("secret_store: required") else error
+        if key not in seen:
+            seen.add(key)
+            out.append(error)
+    return out
+
+
+def _validate_plan(raw, config_dir, lookup, check_secrets=True, check_launchers=True):
+    """Validate resource definitions and resolved execution settings."""
+    v = Validator()
+    warnings = []
     secret_errors = []
-    required = scan_secrets(raw, secret_errors)
-    top = ("version", "project", "secret_store", "resources", "repositories", "workstation", "services",
-           "env", "notes", "network", "connections", "agents")
-    v.mapping((), raw, top, required=("version", "project", "agents"))
+    required = scan_secrets({**{key: value for key, value in raw.items() if key != "env"},
+                             "environments": {"selected": {"env": raw.get("env", {})}}},
+                            secret_errors if check_secrets else [])
     cfg = Config()
     cfg.required_keys = required
-
-    version = raw.get("version")
-    if "version" in raw and (isinstance(version, bool) or not isinstance(version, int) or version != CONFIG_VERSION):
-        v.err(("version",), "must be %d" % CONFIG_VERSION)
 
     project = raw.get("project")
     if "project" in raw:
@@ -1390,7 +1517,7 @@ def validate(raw, config_dir="", lookup=None):
                 if unpinned:
                     warnings.append("%s: runs %s without an exact version, so each session gets its latest release"
                                     % (fmt_path(p), ", ".join(unpinned)))
-            if launcher and default_station:
+            if launcher and default_station and check_launchers:
                 warnings.append("%s: needs %s, which the default workstation image does not have" % (fmt_path(p), launcher))
             item = {}
             for key in ("catalog", "command", "url"):
@@ -1412,7 +1539,7 @@ def validate(raw, config_dir="", lookup=None):
             p = ("agents", slug)
             if not isinstance(slug, str) or not NAME.match(slug) or len(slug) > 63:
                 v.err(p, "agent names must match %s" % NAME.pattern)
-            keys = ("name", "role", "model", "provider", "runtime", "identity", "connections")
+            keys = ("name", "role", "model", "provider", "runtime", "identity", "environment")
             if v.mapping(p, agent, keys) is None:
                 continue
             for key in ("name", "role", "provider"):
@@ -1428,21 +1555,8 @@ def validate(raw, config_dir="", lookup=None):
                     v.text(p + ("identity", "name"), identity["name"], IDENTITY_NAME, max_len=255)
                 if identity.get("email") is not None:
                     v.text(p + ("identity", "email"), identity["email"], IDENTITY_EMAIL, max_len=255)
-            seen = set()
-            names = v.str_list(p + ("connections",), agent["connections"]) if agent.get("connections") is not None else []
-            for index, name in enumerate(names):
-                if name in seen:
-                    v.err(p + ("connections", index), "%r is listed twice" % name)
-                elif name not in connections:
-                    v.err(p + ("connections", index), "no connection named %r" % name)
-                seen.add(name)
             cfg.agents.append(slug)
-            cfg.agent_connections[slug] = names
-
-    for name in cfg.connections:
-        if not any(name in names for names in cfg.agent_connections.values()):
-            warnings.append("connections.%s: no agent lists it, so no run gets it and Verify does not list its tools"
-                            % name)
+            cfg.agent_connections[slug] = list(connections)
 
     errors = v.errors + secret_errors
     if required and not raw.get("secret_store"):
@@ -2637,7 +2751,23 @@ class Check(object):
         except YamlError as exc:
             raise StepFailed("not valid YAML: %s" % exc)
         config, errors, warnings, required = validate(raw, self.config_dir, make_lookup(self.repo_root))
+        if config is not None:
+            selected = self.args.environment
+            if selected is None and len(config.environments) == 1:
+                selected = next(iter(config.environments))
+            if selected is None and not self.args.validate:
+                raise StepFailed("the file has %d environments (%s): pass --environment NAME for a Docker check, "
+                                 "once per environment; --validate reads them all"
+                                 % (len(config.environments), ", ".join(config.environments)))
+            if selected is not None:
+                if selected not in config.environments:
+                    raise StepFailed("no environment named %r (the file has: %s)"
+                                     % (selected, ", ".join(config.environments)))
+                config = config.environments[selected]
+                required = config.required_keys
         lines = []
+        if config is not None and config.environment:
+            lines.append("environment: %s" % config.environment)
         rel = os.path.relpath(self.config_path, self.repo_root)
         code_top, _ = git(["rev-parse", "--show-toplevel"], self.repo_root)
         code, commit = git(["log", "-1", "--format=%h %s"], self.repo_root)
@@ -2688,6 +2818,19 @@ class Check(object):
             raise StepFailed("%d error%s in the file" % (len(errors), "" if len(errors) == 1 else "s"),
                              "\n".join(lines + ["error: %s" % e for e in errors]))
         self.config = config
+        if not config.environment:  # --validate of a file with several environments
+            for name, plan in config.environments.items():
+                users = [slug for slug, agent in raw["agents"].items() if agent.get("environment") == name]
+                hosts = allowed_hosts(plan, self.args.allow)
+                lines.append("environment %s: %s" % (name, "; ".join([
+                    "agents %s" % ", ".join(users) if users else "no agent names it",
+                    "repositories %s" % (", ".join(r["name"] for r in plan.repositories) or "none"),
+                    "services %s" % (", ".join(plan.services) or "none"),
+                    "connections %s" % (", ".join(plan.connections) or "none"),
+                    "required keys %s" % (", ".join(plan.required_keys) or "none"),
+                    "the agent phase may reach %s" % (", ".join(hosts) or "no host from the file")])))
+            lines.append("a Docker check runs one environment: --environment NAME")
+            return "\n".join(lines)
         self.agent_hosts = allowed_hosts(config, self.args.allow)
         self.repo_hosts = repository_hosts(config)
         if self.agent_hosts:
@@ -2702,6 +2845,8 @@ class Check(object):
                 folder = self.args.cache_dir
             else:
                 folder, kept = default_cache_dir(self.config_path, config.slug, check_home())
+            if config.environment:
+                folder = os.path.join(folder, "environments", config.environment)
             self.cache_dir = os.path.realpath(folder)
             sizes, self.cache_warm = cache_summary(self.cache_dir, config.workstation["cache"])
             lines.append("cache: %s: %s" % (self.cache_dir, sizes))
@@ -2816,8 +2961,9 @@ class Check(object):
         return flags
 
     def cache_mounts(self):
-        """``workstation.cache``: one folder per entry under the local cache directory,
-        shared by every check of this config (in Exradius: the project volume's caches/).
+        """``environments.<name>.cache``: one folder per entry under the local cache directory
+        of this environment, shared by every check of it (in Exradius: the project volume's
+        caches/, each folder's name prefixed with a hash of the environment's name).
         Their mount points inside the home are made by ``make_volumes``."""
         mounts = []
         for index, entry in enumerate(self.config.workstation["cache"]):
@@ -2913,7 +3059,7 @@ class Check(object):
         return detail
 
     def check_connections(self):
-        """Each stdio connection an agent lists needs its command in the workstation image:
+        """Each stdio connection the environment selects needs its command in its workstation image:
         Verify's "List tools <name>" starts it there."""
         commands = []
         lines = []
@@ -3091,6 +3237,13 @@ class Check(object):
         os.makedirs(clones, exist_ok=True)
         lines = []
         warnings = []
+        selected = [repo["name"] for repo in self.config.repositories]
+        for name in self.args.repo_map:
+            if name not in selected:
+                warnings.append("--repo %s is not used: this environment selects %s"
+                                % (name, ", ".join(selected) or "no repository"))
+        if not selected:
+            lines.append("no repository selected: /work holds no code")
         for repo in self.config.repositories:
             name = repo["name"]
             dest = os.path.join(clones, name)
@@ -3620,7 +3773,7 @@ def memory_flags(memory):
 
 
 def cache_summary(cache_dir, entries):
-    """``(text, warm)``: the size of each ``workstation.cache`` folder (``~/.cache/uv 236 MB,
+    """``(text, warm)``: the size of each ``environments.<name>.cache`` folder (``~/.cache/uv 236 MB,
     ...``), and whether any holds something."""
     parts = []
     warm = False
@@ -3697,6 +3850,10 @@ def parse_args(argv):
         description="Check an Exradius project config locally with Docker, the way Verify does.",
         epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.set_defaults(runs=[])
+    parser.add_argument("--environment", metavar="NAME",
+                        help="the environment to check (environments.NAME): its repositories, workstation, "
+                             "services, connections, setup, cache, env, memory and network. Needed for a Docker "
+                             "check when the file has more than one; with --validate, show only this one")
     parser.add_argument("config", nargs="?", default=".",
                         help="the config repository folder (with exradius.yaml or .exradius/exradius.yaml), "
                              "or the file itself; default: the current folder")
@@ -3736,9 +3893,10 @@ def parse_args(argv):
                         help="keep the Docker volumes of /work, the home, /tmp and the state directory, and print "
                              "how to look inside and how to remove them")
     parser.add_argument("--cache-dir", metavar="DIR",
-                        help="where workstation.cache folders live between checks (default: "
+                        help="where environment cache folders live between checks (default: "
                              "~/.cache/exradius-check/<project slug>, or .exradius-cache next to exradius.yaml "
-                             "when that exists; delete it to start cold)")
+                             "when that exists; each environment's folders are in environments/<name> below it; "
+                             "delete it to start cold)")
     parser.add_argument("--log", metavar="PATH",
                         help="write the full log to PATH (default: ~/.cache/exradius-check/logs/"
                              "<slug>-<date>-<time>.log, the newest %d per project kept)" % LOG_KEEP)

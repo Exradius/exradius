@@ -161,6 +161,7 @@ class ResolvedAgentOut(BaseModel):
     project_id: uuid.UUID
     commit: str | None
     agent: str
+    environment: str | None = None
     name: str
     role: str
     model: str | None
@@ -319,6 +320,7 @@ class StoreValuesIn(BaseModel):
 
 
 class VerificationStep(BaseModel):
+    environment: str | None = None
     name: str
     state: Literal["pending", "running", "passed", "failed", "skipped"]
     started_at: datetime | None = None

@@ -11,9 +11,11 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
+import yaml
 
 from exradius.api.egress import EgressAuth
 from exradius.crypto import hash_token
+from exradius.schemas.project_config import ProjectConfig
 from exradius.models import EgressRecord, ProjectVerification, Provider, ProviderTest, Run, Task, utcnow
 from exradius.runner import egress as runner_egress
 from exradius.schemas.project_config import parse_config
@@ -46,14 +48,14 @@ def reviews(client):
 
 EGRESS = {"Authorization": "Bearer egress-token"}
 
-CONFIG = API_CONFIG.replace("connections:\n  docs:", """\
-network:
-  allow: [registry.npmjs.org, '*.pythonhosted.org']
-connections:
-  status: {url: 'https://status.example/mcp'}
-  docs:""").replace("    connections: [docs, sentry]", "    connections: [docs, sentry, status]").replace(
-    "    credential: ${secret:GIT_TOKEN}\n", "    credential: ${secret:GIT_TOKEN}\n    push: true\n"
-    "  - {name: wiki, url: 'https://git.example/wiki.git'}\n")
+_config = yaml.safe_load(API_CONFIG)
+_config["environments"]["bug-fixer"]["network"] = {"allow": ["registry.npmjs.org", "*.pythonhosted.org"]}
+_config["connections"]["status"] = {"url": "https://status.example/mcp"}
+_config["environments"]["bug-fixer"]["connections"].append("status")
+_config["repositories"][0]["push"] = True
+_config["repositories"].append({"name": "wiki", "url": "https://git.example/wiki.git"})
+_config["environments"]["bug-fixer"]["repositories"].append("wiki")
+CONFIG = yaml.safe_dump(_config, sort_keys=False)
 
 
 def task_run(admin, sync_db, tmp_path, *, state="running") -> uuid.UUID:
@@ -63,7 +65,7 @@ def task_run(admin, sync_db, tmp_path, *, state="running") -> uuid.UUID:
     provider = sync_db.query(Provider).one()
     sync_db.add(Task(id="JIRA-1", project_id=uuid.UUID(project["id"]), agent="bug-fixer", instructions="Fix it.",
                      state=state))
-    run = Run(id=uuid.uuid4(), task_id="JIRA-1", state=state, token_hash=hash_token("tok"), config=project["config"],
+    run = Run(id=uuid.uuid4(), task_id="JIRA-1", state=state, token_hash=hash_token("tok"), config=ProjectConfig.model_validate(project["config"]).for_agent("bug-fixer").model_dump(mode="json"),
               config_commit=project["commit"], provider_id=provider.id)
     sync_db.add(run)
     sync_db.commit()
@@ -135,7 +137,9 @@ def test_no_policy_for_runs_that_are_not_active(client, admin, sync_db, tmp_path
 
 def test_a_verify_runs_policy_has_no_model(client, admin, sync_db, tmp_path, reviews):
     project = setup_configuration(admin, tmp_path, CONFIG)["project"]
-    verification = ProjectVerification(project_id=uuid.UUID(project["id"]), state="running", steps=[])
+    verification = ProjectVerification(id=uuid.uuid4(), project_id=uuid.UUID(project["id"]), state="running", steps=[],
+                                       config=ProjectConfig.model_validate(project["config"]).for_agent("bug-fixer").model_dump(mode="json"))
+    verification.run_object = f"verify-{verification.id}"
     sync_db.add(verification)
     sync_db.commit()
     policy = client.get(f"/internal/egress/runs/verify-{verification.id}", headers=EGRESS).json()
@@ -207,22 +211,33 @@ def test_the_internal_port_only(settings, store, control):
 
 
 def config_with(allow: str):
-    return parse_config(f"version: 1\nproject: {{slug: p}}\nnetwork:\n  allow: {allow}\nagents:\n  a: {{}}\n")
+    return parse_config(f"version: 2\nproject: {{slug: p}}\nenvironments:\n  a:\n    network:\n      allow: {allow}\nagents:\n  a: {{environment: a}}\n")
 
 
 def test_network_allow_is_validated_strictly():
     assert config_with("[pypi.org, '*.pythonhosted.org', 10.20.0.5, Registry.NPMjs.org]").errors == []
     errors = config_with("[https://pypi.org, 'pypi.org:443', '*', 'a*.b.com', localhost, pypi.org, PYPI.org]").errors
     assert errors == [
-        "network.allow[0]: write a host name, not a URL (pypi.org, not https://pypi.org/simple)",
-        "network.allow[1]: write the host without a port: every port of an allowed host is allowed",
-        "network.allow[2]: * stands for the subdomains of a name: *.example.com, never every host",
-        "network.allow[3]: * is allowed only as a leading *. (*.example.com)",
-        "network.allow[4]: the run's own services are on localhost and need no entry",
-        "network.allow[6]: 'PYPI.org' is listed twice",
+        "environments.a.network.allow[0]: write a host name, not a URL (pypi.org, not https://pypi.org/simple)",
+        "environments.a.network.allow[1]: write the host without a port: every port of an allowed host is allowed",
+        "environments.a.network.allow[2]: * stands for the subdomains of a name: *.example.com, never every host",
+        "environments.a.network.allow[3]: * is allowed only as a leading *. (*.example.com)",
+        "environments.a.network.allow[4]: the run's own services are on localhost and need no entry",
+        "environments.a.network.allow[6]: 'PYPI.org' is listed twice",
     ]
-    assert parse_config("version: 1\nproject: {slug: p}\nnetwork: {hosts: [x]}\nagents:\n  a: {}\n").errors == [
-        "network.hosts: unknown key"]
+    assert parse_config("""\
+version: 2
+project: {slug: p}
+agents:
+  a: {environment: a}
+environments:
+  a:
+    network:
+      hosts:
+      - x
+    connections: []
+""").errors == [
+        "environments.a.network.hosts: unknown key"]
 
 
 # The runner's wait for the agent phase ---------------------------------------------------------
@@ -293,3 +308,40 @@ def test_network_diagnoses():
                      "104.18.18.12] failed: Connect timed out")
     assert maven.startswith("A connection timed out") and "settings.xml" in maven
     assert diagnose("Setup: make", "make: *** [all] Error 2") is None
+
+
+def test_environment_selection_limits_both_runner_spec_and_egress(client, admin, sync_db, tmp_path, reviews, provider):
+    from tests.test_environments import CONFIG as ENVIRONMENT_CONFIG
+
+    run_id = task_run(admin, sync_db, tmp_path)
+    config = parse_config(ENVIRONMENT_CONFIG.replace("reviewer:", "bug-fixer:")).config
+    row = sync_db.get(Run, run_id)
+    row.config = config.for_agent("bug-fixer").model_dump(mode="json")
+    sync_db.commit()
+    policy = client.get(f"/internal/egress/runs/run-{run_id}", headers=EGRESS)
+    assert policy.status_code == 200, policy.text
+    assert policy.json()["repositories"] == []
+    assert policy.json()["connections"] == []
+    assert policy.json()["allow"] == []
+    spec = client.get(f"/internal/runs/{run_id}/spec", headers={"Authorization": "Bearer tok"})
+    assert spec.status_code == 200, spec.text
+    assert spec.json()["connections"] == []
+    assert "postgres" not in spec.json()["environment_text"]
+
+
+def test_verification_uses_pinned_environment_and_rejects_previous_run(client, admin, sync_db, tmp_path, reviews):
+    from tests.test_environments import CONFIG as ENVIRONMENT_CONFIG
+
+    project = setup_configuration(admin, tmp_path, CONFIG)["project"]
+    plan = parse_config(ENVIRONMENT_CONFIG).config.for_agent("reviewer")
+    verification = ProjectVerification(project_id=uuid.UUID(project["id"]), state="running", steps=[],
+                                       token_hash=hash_token("verify-token"), config=plan.model_dump(mode="json"))
+    sync_db.add(verification)
+    sync_db.flush()
+    verification.run_object = f"verify-{verification.id}-1234567890"
+    sync_db.commit()
+    policy = client.get(f"/internal/egress/runs/{verification.run_object}", headers=EGRESS)
+    assert policy.status_code == 200, policy.text
+    assert policy.json()["repositories"] == policy.json()["connections"] == policy.json()["allow"] == []
+    old = client.get(f"/internal/egress/runs/verify-{verification.id}-0000000000", headers=EGRESS)
+    assert old.status_code == 404

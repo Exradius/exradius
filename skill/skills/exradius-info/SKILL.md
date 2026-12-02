@@ -1,6 +1,6 @@
 ---
 name: exradius-info
-description: Answer questions about an Exradius project from its config, without changing anything. Which model, provider and git identity an agent runs with, which tools and connections it has, whether it can push or open pull requests, what the agents may reach on the network, which secret keys the project needs and where each is used, the services, the setup commands, how a task finds its agent. Use when someone asks what a project on Exradius, or one of its agents, is, has or can do ("which model does the scout use?", "can the developer agent open pull requests?", "which secrets does this project need?"). Read-only; changes go to exradius-agent and exradius-update.
+description: Answer questions about an Exradius project from its config, without changing anything. Which model, provider and git identity an agent runs with, which environment it runs in and what that gives it (repositories, services, setup, tools and connections), whether it can push or open pull requests, what it may reach on the network, which secret keys the project needs and where each is used, how a task finds its agent. Use when someone asks what a project on Exradius, or one of its agents, is, has or can do ("which model does the scout use?", "can the developer agent open pull requests?", "which secrets does this project need?"). Read-only; changes go to exradius-agent and exradius-update.
 argument-hint: "[the question; config folder when it is not the current one]"
 allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/describe.sh *), Bash(bash ${CLAUDE_SKILL_DIR}/scripts/describe.sh *)
 ---
@@ -9,7 +9,8 @@ allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/describe.sh *), Bash(bash ${CLAU
 
 A project on Exradius is one file, `exradius.yaml`, in a git repository. Exradius reads it
 at the head of a branch for every task, so the file answers most questions about a
-project: its agents, what each runs with and can use, what the workspace holds. Some
+project: its agents, the environment each runs in, and what that environment gives a
+run. Some
 answers are not in the file because the install decides them, and a few are only in the
 runs. Your job is to give the answer the file supports, to say plainly where the file
 stops, and to name the place that knows the rest.
@@ -29,6 +30,13 @@ would be, and make it with the skill it belongs to once the person asks:
 - **Never fill a gap with a guess.** "The file does not set a model" is an answer. A
   model name you believe to be the current default is not.
 
+Resolve the agent's environment before answering a question about repositories,
+services, setup, variables, network or tools. A definition at the root of the file
+(`repositories`, `workstations`, `services`, `connections`) says what exists, not what
+an agent has: an agent has what `environments.<its environment>` selects, and two
+agents of one project can differ in all of it. The describe script reads `version: 2`
+files; `--agent NAME` prints that agent with its environment.
+
 ## 1. Find the config and describe it
 
 The config is `exradius.yaml` or `.exradius/exradius.yaml` in the current folder, in a
@@ -40,11 +48,13 @@ bash ${CLAUDE_SKILL_DIR}/scripts/describe.sh [--agent <slug>] <config folder>
 ```
 
 It prints the file as Exradius reads it, with the defaults filled in: per agent the
-model, the provider, the git author, the tools and how the role opens (`--agent` prints
-one agent with its role in full); the connections with how each runs, the keys it needs
-and the agents that list it; the repositories with branch, push and credential key; the
-workstation, its setup commands and caches; the services; the variable names; the hosts
-the agent may reach; the secret keys with every place that references them. It needs git
+model, the provider, the git author, its environment, the tools and how the role opens
+(`--agent` prints one agent with its role in full and its environment); the definitions
+(connections with how each runs and the keys it needs, repositories with branch, push
+and credential key, workstations, services), each with the environments that select it
+and the agents that so get it; per environment what a run gets (code, image, memory,
+setup commands, caches, services, tools, variable names, the hosts the agent may reach,
+the keys it needs); the secret keys with every place that references them. It needs git
 and Python, takes a moment, and never prints a value.
 
 Mind which file you are describing. Exradius reads the committed file at the head of the
@@ -71,14 +81,15 @@ three kinds, and saying which is part of the answer:
 |---|---|
 | Which model does an agent use? | `agents.<slug>.model`. Not set: the runtime's default model on the agent's provider, which the file does not name. The panel's Providers page shows, in a provider's test result, the model that answered |
 | Which provider, whose key? | `agents.<slug>.provider`, a provider slug of the install. Not set: the install's default provider (the Providers page marks it). The credential is never in the file |
-| What can an agent do? | Its tools: Claude Code's own (read, edit, run commands in the workstation), the built-in `exradius` tools, and the tools of the connections it lists. A connection's exact tool list comes from the server: the project's Verify tab shows it |
-| Can it push or open pull requests? | Pushing is per repository and the same for every agent: `repositories[].push`. A pull request also needs a connection that can open one (`github`, `gitlab`) on that agent's list, and a token allowed to; the token's permissions are not in the file |
-| What may it not do? | A role's "never" is an instruction, not a lock. What holds an agent back is what it lacks: a connection, `push`, a host on the network list |
-| What can it reach on the network? | Its model, the repositories (git only), its connections, and the "allowed" hosts of the description. The install can allow more for every project; the file does not show that. Setup reaches any public host |
-| Which secrets does the project need? | The "Secrets" section: every key and where it is referenced, and the store that must hold them. Whether the store has them is the admin's: the project's Secrets tab |
-| What is in the agent's environment? | The names under "Environment". A secret listed there is readable by every agent of the project |
+| What can an agent do? | Its tools: Claude Code's own (read, edit, run commands in the workstation), the built-in `exradius` tools, and the tools selected by its environment. A connection's exact tool list comes from the server: the project's Verify tab shows it |
+| Can it push or open pull requests? | Pushing is per repository, `repositories[].push`, for the repositories the agent's environment selects ("repos" in its block). A pull request also needs a connection that can open one (`github`, `gitlab`) among that environment's connections, and a token allowed to; the token's permissions are not in the file |
+| What may it not do? | A role's "never" is an instruction, not a lock. What holds an agent back is what its environment lacks: a repository, `push`, a connection, a host on the network list |
+| What can it reach on the network? | Its model, the repositories its environment selects (git only), its connections, and the "allowed" hosts of its environment's block. The install can allow more for every project; the file does not show that. Setup reaches any public host |
+| Which secrets does the project need? | The "Secrets" section: every key and where it is referenced, and the store that must hold them. One agent's runs need only the "keys" of its environment's block. Whether the store has them is the admin's: the project's Secrets tab |
+| What does an agent work on: code, services, a setup? | Its environment's block: "repos", "services", "setup". "none" is an answer: an agent can run without code (tools only) or without setup and services (it reads the source) |
+| Which variables does the agent have? | "plain" and "secret" in its environment's block, names only. A secret listed there is readable by every agent that names that environment |
 | Which agent gets a ticket? | The one the task names. A task that names none: the only agent, or with several, Exradius picks from each agent's name, role and tools, which needs agent routing set up in the install (Settings). Why a past task went where it did: that task's page |
-| What does the agent know about the project? | `notes` (quoted to every agent), the role (`--agent` prints it), and what Exradius generates from the file: the repositories, the services, the network line |
+| What does the agent know about the project? | `notes` (quoted to every agent), the role (`--agent` prints it), and what Exradius generates from its environment: the selected repositories and services, the network line |
 | Is the config still right for the code? | Not answered here: `exradius-update` compares the code with the commits the last line of the description names |
 | What did a run do, how long, what did it cost? | Not in the file: the task's page in the panel |
 

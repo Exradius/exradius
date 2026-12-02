@@ -8,6 +8,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
+import yaml
 from sqlalchemy import create_engine, delete, update
 from sqlalchemy.orm import Session
 
@@ -124,7 +125,7 @@ def test_adding_a_project_verifies_it(admin, control, tmp_path):
     assert project["freshness"] == "running"
 
     with_errors = setup_configuration(admin, tmp_path / "errors", API_CONFIG.replace(
-        "billing-platform", "with-errors").replace("\nenv:", "\nenvs:"))["project"]
+        "billing-platform", "with-errors").replace("    env:\n      LOG_LEVEL:", "    envs:\n      LOG_LEVEL:"))["project"]
     assert with_errors["health"] == "config_errors" and with_errors["freshness"] == "running"
     assert len(control.verified) == 2
 
@@ -211,14 +212,14 @@ def test_verify_with_broker_down(admin, control, sync_db, tmp_path):
 # The resolved agent --------------------------------------------------------------------------------
 
 
-RESOLVED_CONFIG = API_CONFIG.replace(
-    "connections: [docs, sentry]",
-    "connections: [docs, sentry, github, files]\n    model: claude-sonnet-5-5\n    provider: main",
-).replace(
-    "connections:\n  docs:",
-    "connections:\n  github:\n    catalog: github\n    config:\n      token: ${secret:GITHUB_TOKEN}\n"
-    "  files:\n    catalog: filesystem\n  docs:",
-) + "  scout: {}\n"
+_resolved = yaml.safe_load(API_CONFIG)
+_resolved["environments"]["bug-fixer"]["connections"] = ["docs", "sentry", "github", "files"]
+_resolved["agents"]["bug-fixer"].update(model="claude-sonnet-5-5", provider="main")
+_resolved["agents"]["scout"] = {"environment": "scout"}
+_resolved["environments"]["scout"] = {}
+_resolved["connections"].update(github={"catalog": "github", "config": {"token": "${secret:GITHUB_TOKEN}"}},
+                                files={"catalog": "filesystem"})
+RESOLVED_CONFIG = yaml.safe_dump(_resolved, sort_keys=False)
 
 
 def test_resolved_agent_shows_placeholders_not_values(admin, tmp_path):
@@ -254,7 +255,7 @@ def test_resolved_agent_shows_placeholders_not_values(admin, tmp_path):
 
 
 def test_resolved_agent_needs_a_valid_config(admin, tmp_path):
-    cfg = setup_configuration(admin, tmp_path, API_CONFIG.replace("\nenv:", "\nenvs:"))
+    cfg = setup_configuration(admin, tmp_path, API_CONFIG.replace("    env:\n      LOG_LEVEL:", "    envs:\n      LOG_LEVEL:"))
     assert admin.get(f"/api/projects/{cfg['project']['id']}/agents/bug-fixer/resolved").status_code == 409
 
 
@@ -450,7 +451,17 @@ def test_keys_arriving_verify_the_project_again(admin, control, sync_db, tmp_pat
 
 def test_store_created_after_the_project(admin, control, sync_db, tmp_path):
     """A project whose config names a store but needs no key verifies when the store appears."""
-    config = "version: 1\nproject: {slug: plain}\nsecret_store: later\nagents:\n  dev: {}\n"
+    config = """\
+version: 2
+project: {slug: plain}
+secret_store: later
+agents:
+  dev:
+    environment: dev
+environments:
+  dev:
+    connections: []
+"""
     remote = make_config_repo(tmp_path, {"exradius.yaml": config})
     project = admin.post("/api/projects", json={"config_url": str(remote)}).json()
     [auto] = control.verified

@@ -30,17 +30,28 @@ from tests.test_run_manager import cluster, execute, manager, published, submit_
 from tests.test_verification import new_verification
 
 PLANE = """\
-version: 1
-project: {slug: plane, name: Plane}
+version: 2
+project:
+  slug: plane
+  name: Plane
 secret_store: plane
-env:
-  API_KEY: ${secret:API_KEY}
 agents:
   scout:
     role: You investigate.
+    environment: scout
   developer:
     name: Developer
     role: You develop.
+    environment: developer
+environments:
+  scout:
+    env:
+      API_KEY: ${secret:API_KEY}
+    connections: []
+  developer:
+    env:
+      API_KEY: ${secret:API_KEY}
+    connections: []
 """
 """Agents out of slug order, one without a name; a required key, ``API_KEY``."""
 
@@ -222,7 +233,7 @@ def test_notices_follow_the_directory(admin, control, tmp_path):
     reread()
     assert len(control.directory) == 1  # a role is not in the directory
 
-    commit_config(remote, {"exradius.yaml": PLANE + "  reviewer:\n    role: You review.\n"})
+    commit_config(remote, {"exradius.yaml": PLANE.replace("agents:\n", "agents:\n  reviewer:\n    role: You review.\n    environment: scout\n")})
     reread()
     assert notices(control) == [["plane"], ["plane"]]  # a new agent
     reread()
@@ -381,7 +392,7 @@ def test_directory_etag(admin, client, tmp_path):
         assert cached.status_code == 304 and cached.content == b"" and cached.headers["etag"] == tag
     assert client.get("/api/integration/v1/directory", headers={**headers, "If-None-Match": '"other"'}).status_code == 200
 
-    commit_config(remote, {"exradius.yaml": PLANE + "  reviewer:\n    role: You review.\n"})
+    commit_config(remote, {"exradius.yaml": PLANE.replace("agents:\n", "agents:\n  reviewer:\n    role: You review.\n    environment: scout\n")})
     admin.post(f"/api/projects/{project['id']}/reread")
     changed = client.get("/api/integration/v1/directory", headers={**headers, "If-None-Match": tag})
     assert changed.status_code == 200 and changed.headers["etag"] != tag

@@ -18,73 +18,121 @@ SKILLS = Path(__file__).resolve().parents[2] / "skill" / "skills"
 SCRIPT = SKILLS / "exradius-info" / "scripts" / "exradius_describe.py"
 
 CONFIG = """\
-version: 1
+version: 2
 project:
   slug: shop
   name: Shop
 secret_store: shop
-resources:
-  memory: 6g
 repositories:
-  - name: shop
-    url: https://github.com/acme/shop.git
-    credential: "${secret:GITHUB_TOKEN}"
-    push: true
-  - name: docs
-    url: https://github.com/acme/docs.git
-    branch: trunk
-workstation:
-  image: node:22
-  setup:
-    - cd shop && npm ci
-  cache:
-    - ~/.npm
+- name: shop
+  url: https://github.com/acme/shop.git
+  credential: ${secret:GITHUB_TOKEN}
+  push: true
+- name: docs
+  url: https://github.com/acme/docs.git
+  branch: trunk
 services:
   postgres:
     image: postgres:16
     env:
       POSTGRES_PASSWORD: plain-test-value
-    ports: [5432]
+    ports:
+    - 5432
     ready:
       tcp: 5432
-env:
-  API_KEY: "${secret:STRIPE_TEST_KEY}"
-  DATABASE_URL: postgres://app:plain-test-value@postgres:5432/app
-network:
-  allow:
-    - registry.npmjs.org
 connections:
   github:
     catalog: github
-    config: {token: "${secret:GITHUB_TOKEN}"}
+    config:
+      token: ${secret:GITHUB_TOKEN}
   github-read:
     catalog: github
-    config: {token: "${secret:GITHUB_READ_TOKEN}"}
+    config:
+      token: ${secret:GITHUB_READ_TOKEN}
   docs:
     command: npx
-    args: ["-y", "@acme/docs-mcp@1.4.2"]
-    env: {DOCS_TOKEN: "${secret:DOCS_TOKEN}"}
+    args:
+    - -y
+    - '@acme/docs-mcp@1.4.2'
+    env:
+      DOCS_TOKEN: ${secret:DOCS_TOKEN}
   tracker:
     url: https://mcp.example.com/mcp
-    headers: {Authorization: "Bearer ${secret:TRACKER_TOKEN}"}
+    headers:
+      Authorization: Bearer ${secret:TRACKER_TOKEN}
   sentry:
     catalog: sentry
-    config: {token: "${secret:SENTRY_TOKEN}"}
-notes: |
-  Run the tests with `npm test`.
+    config:
+      token: ${secret:SENTRY_TOKEN}
+notes: 'Run the tests with `npm test`.
+
+  '
 agents:
   developer:
-    role: |
-      You take tickets that ask for a change to the code: bug fixes and features. You
+    role: 'You take tickets that ask for a change to the code: bug fixes and features.
+      You
+
       keep the change small.
+
       Before you finish, run the tests.
+
+      '
     model: claude-sonnet-5-5
     provider: main
-    identity: {email: bot@acme.com}
-    connections: [github, docs]
+    identity:
+      email: bot@acme.com
+    environment: developer
   reviewer:
     name: Code reviewer
-    connections: [github-read, tracker]
+    environment: reviewer
+workstations:
+  default:
+    image: node:22
+environments:
+  developer:
+    env:
+      API_KEY: ${secret:STRIPE_TEST_KEY}
+      DATABASE_URL: postgres://app:plain-test-value@postgres:5432/app
+    resources:
+      memory: 6g
+    network:
+      allow:
+      - registry.npmjs.org
+    setup:
+    - cd shop && npm ci
+    cache:
+    - ~/.npm
+    workstation: default
+    repositories:
+    - shop
+    - docs
+    services:
+    - postgres
+    connections:
+    - github
+    - docs
+  reviewer:
+    env:
+      API_KEY: ${secret:STRIPE_TEST_KEY}
+      DATABASE_URL: postgres://app:plain-test-value@postgres:5432/app
+    resources:
+      memory: 6g
+    network:
+      allow:
+      - registry.npmjs.org
+    setup:
+    - cd shop && npm ci
+    cache:
+    - ~/.npm
+    workstation: default
+    repositories:
+    - shop
+    - docs
+    services:
+    - postgres
+    connections:
+    - github-read
+    - tracker
 """
 
 
@@ -134,8 +182,6 @@ def test_connections_keys_hosts_and_who_uses_them(describe, capsys, config):
         "+ docs: custom stdio, npx -y @acme/docs-mcp@1.4.2; keys DOCS_TOKEN",
         "github-read: catalog github;",
         "used by reviewer",
-        "sentry: catalog sentry; stdio, started with npx in the workstation image; keys SENTRY_TOKEN",
-        "no agent lists it, so no run starts it",
         "shop: https://github.com/acme/shop.git, branch the remote's default, agents may push, credential GITHUB_TOKEN",
         "docs: https://github.com/acme/docs.git, branch trunk, read-only (agents attach a patch), no credential",
         "postgres: postgres:16, ports 5432, ready by tcp 5432",
@@ -168,11 +214,98 @@ def test_one_agent_with_its_role_in_full(describe, capsys, config):
 
 def test_a_single_agent_and_a_file_with_errors(describe, capsys, tmp_path):
     (tmp_path / "exradius.yaml").write_text(
-        "version: 1\nproject:\n  slug: one\nagents:\n  developer: {}\nworkstation:\n  imagee: node:22\n")
+        """\
+version: 2
+project:
+  slug: one
+agents:
+  developer:
+    environment: developer
+workstations:
+  default:
+    imagee: node:22
+environments:
+  developer:
+    workstation: default
+    connections: []
+""")
     out = run(describe, capsys, str(tmp_path))
     assert "ERRORS   1" in out and "imagee" in out
     assert "a task that names no agent: goes to the only agent" in out
-    assert "Exradius's default image" in out and "store    none named" in out
+    assert "runs in    environment developer" in out
+    assert "neither image nor dockerfile: an error (workstation default)" in out and "store    none named" in out
+
+
+def test_definitions_say_which_environments_select_them(describe, capsys, config):
+    out = run(describe, capsys, str(config))
+    for line in (
+        "runs in    environment developer",
+        "sentry: catalog sentry; stdio, started with npx in the workstation image; keys SENTRY_TOKEN; "
+        "no environment selects it, so no run starts it",
+        "selected by developer; used by developer",
+        "default: node:22; selected by developer, reviewer; used by developer, reviewer",
+        "postgres: postgres:16, ports 5432, ready by tcp 5432; selected by developer, reviewer",
+        "Environment developer: agents developer",
+        "Environment reviewer: agents reviewer",
+        "repos    shop (push), docs (read-only)",
+        "image    node:22 (workstation default)",
+        "cache    kept across this environment's runs: ~/.npm",
+        "tools    github-read, tracker",
+        "keys     GITHUB_READ_TOKEN, GITHUB_TOKEN, STRIPE_TEST_KEY, TRACKER_TOKEN",
+        "STRIPE_TEST_KEY: environments.developer.env.API_KEY, environments.reviewer.env.API_KEY",
+    ):
+        assert line in out, line
+    # The description has one project header, not one per environment.
+    assert out.count("Project shop") == 1 and out.count("Secrets\n") == 1
+
+
+def test_an_agent_comes_with_its_environment_and_nothing_elses(describe, capsys, tmp_path):
+    (tmp_path / "exradius.yaml").write_text(
+        """\
+version: 2
+project:
+  slug: desk
+secret_store: desk
+repositories:
+- name: app
+  url: https://github.com/acme/app.git
+services:
+  postgres:
+    image: postgres:16
+connections:
+  tracker:
+    url: https://mcp.example.com/mcp
+    headers:
+      Authorization: Bearer ${secret:TRACKER_TOKEN}
+agents:
+  developer:
+    environment: development
+  triager:
+    environment: tools
+  thinker:
+    environment: bare
+environments:
+  development:
+    repositories: [app]
+    services: [postgres]
+    setup: [cd app && make deps]
+  tools:
+    connections: [tracker]
+  bare: {}
+  spare:
+    repositories: [app]
+""")
+    out = run(describe, capsys, "--agent", "triager", str(tmp_path))
+    assert "runs in    environment tools" in out and "+ tracker: custom http" in out
+    assert "Environment tools: agents triager" in out
+    assert "repos    none: /work holds no code" in out and "setup    0 commands" in out
+    assert "keys     TRACKER_TOKEN" in out
+    assert "postgres" not in out and "make deps" not in out and "developer" not in out
+    out = run(describe, capsys, "--agent", "thinker", str(tmp_path))
+    assert "; no connections" in out and "keys     none: its runs need no secret" in out
+    out = run(describe, capsys, str(tmp_path))
+    assert "Environment spare: no agent names it (Verify still checks it)" in out
+    assert "ERRORS" not in out
 
 
 def test_the_record_and_the_wrappers(config):
@@ -199,3 +332,19 @@ def test_every_skill_has_what_its_frontmatter_and_text_name():
             if word.startswith("${CLAUDE_SKILL_DIR}/") and not word.endswith(("/", "*")):
                 path = skill / word[len("${CLAUDE_SKILL_DIR}/"):]
                 assert path.exists(), "%s names %s" % (skill.name, word)
+
+
+def test_description_uses_the_selected_environment(describe, tmp_path):
+    from tests.test_environments import CONFIG as ENVIRONMENT_CONFIG
+
+    check = describe.load_check()
+    raw = check.load_yaml(ENVIRONMENT_CONFIG)
+    cfg, errors, _, _ = check.validate(raw)
+    assert errors == []
+    lines = describe.describe(check, raw, cfg, [], str(tmp_path / "exradius.yaml"), str(tmp_path), "analyst")
+    output = "\n".join(lines)
+    assert "Environment analytics" in output
+    assert "reporting" in output
+    assert "postgres" not in output
+    assert "bootstrap" not in output
+    assert "GIT_TOKEN" not in output

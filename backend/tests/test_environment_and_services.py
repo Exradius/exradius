@@ -31,7 +31,8 @@ from exradius.runner.prompt import OPERATING_RULES, build_system_prompt
 from exradius.runtimes import RunSpec
 from exradius.runtimes.claude_code import ClaudeCodeRuntime
 from exradius.schemas.internal import RunSpecResponse
-from exradius.schemas.project_config import parse_config
+from exradius.schemas.project_config import ProjectConfig, parse_config
+from tests.config_factory import compose_config
 from tests.conftest import git
 from tests.test_api import API_CONFIG, admin, client, control, make_run, setup_configuration, sync_db  # noqa: F401
 
@@ -128,19 +129,49 @@ def test_the_network_line_names_what_the_proxy_allows():
 
 def test_config_network_line_from_allow_catalog_and_connections():
     config = parse_config("""\
-version: 1
-project: {slug: shop}
+version: 2
+project:
+  slug: shop
 secret_store: shop
-network:
-  allow: [registry.npmjs.org, '*.pythonhosted.org']
 connections:
-  gitlab: {catalog: gitlab, config: {token: '${secret:GL}', api_url: 'https://gitlab.acme.dev/api/v4'}}
-  status: {url: 'https://status.example/mcp'}
-  tracker: {url: 'https://mcp.tracker.example/mcp', headers: {Authorization: 'Bearer ${secret:T}'}}
-  docs: {command: npx, args: [-y, docs-mcp]}
+  gitlab:
+    catalog: gitlab
+    config:
+      token: ${secret:GL}
+      api_url: https://gitlab.acme.dev/api/v4
+  status:
+    url: https://status.example/mcp
+  tracker:
+    url: https://mcp.tracker.example/mcp
+    headers:
+      Authorization: Bearer ${secret:T}
+  docs:
+    command: npx
+    args:
+    - -y
+    - docs-mcp
 agents:
-  dev: {connections: [gitlab, status, tracker]}
-  scout: {connections: [docs]}
+  dev:
+    environment: dev
+  scout:
+    environment: scout
+environments:
+  dev:
+    network:
+      allow:
+      - registry.npmjs.org
+      - '*.pythonhosted.org'
+    connections:
+    - gitlab
+    - status
+    - tracker
+  scout:
+    network:
+      allow:
+      - registry.npmjs.org
+      - '*.pythonhosted.org'
+    connections:
+    - docs
 """).config
     text = config_environment_text(config, "default", agent="dev", install_allow=["artifacts.acme.dev"])
     # Install first, then the file, then the agent's connections: gitlab's launcher and API
@@ -175,10 +206,9 @@ def test_pushing_needs_permission_a_secret_and_https():
 
 
 ENV_CONFIG = """\
-version: 1
+version: 2
 project: {slug: bank}
 secret_store: bank
-workstation: {image: "bank-of-anthos-dev:latest"}
 repositories:
   - {name: b-repo, url: "https://u:ghp_x@github.com/acme/b.git", credential: "${secret:GH}", push: true}
   - {name: a-repo, url: "https://github.com/acme/a.git", branch: main}
@@ -191,12 +221,26 @@ services:
 notes: |
   Use the warm Maven cache.
 agents:
-  dev: {}
+  dev:
+    environment: dev
+workstations:
+  default:
+    image: bank-of-anthos-dev:latest
+environments:
+  dev:
+    workstation: default
+    repositories:
+    - b-repo
+    - a-repo
+    services:
+    - postgres
+    - redis
+    connections: []
 """
 
 
 def test_environment_text_from_the_config():
-    config = parse_config(ENV_CONFIG).config
+    config = parse_config(ENV_CONFIG).config.for_agent("dev")
     text = config_environment_text(config, "exradius-project-default:0.1.0")
     assert "built from the image bank-of-anthos-dev:latest." in text
     # File order; a repository without a branch is on the default one.
@@ -212,9 +256,9 @@ def test_environment_text_from_the_config():
 
 
 def test_environment_text_names_dockerfiles():
-    config = parse_config(ENV_CONFIG.replace('workstation: {image: "bank-of-anthos-dev:latest"}', "workstation: {dockerfile: docker/ws.Dockerfile}")
+    config = parse_config(ENV_CONFIG.replace('image: bank-of-anthos-dev:latest', "dockerfile: docker/ws.Dockerfile")
                           .replace('redis: {image: "redis:7", ports: [6379]}', "redis: {dockerfile: redis/Dockerfile}"),
-                          config_dir=".exradius").config
+                          config_dir=".exradius").config.for_agent("dev")
     text = config_environment_text(config, "default")
     assert "You run unattended in a Linux container built from .exradius/docker/ws.Dockerfile.\n" in text
     assert "- redis (built from .exradius/redis/Dockerfile)\n" in text
@@ -240,7 +284,7 @@ def test_internal_spec_carries_environment_and_model(client, admin, sync_db, tmp
     cfg = setup_configuration(admin, tmp_path, config)
     project = cfg["project"]
     run = Run(id=uuid.uuid4(), task_id="T-9", state="running", token_hash=hash_token("tok"),
-              config=project["config"], config_commit=project["commit"])
+              config=ProjectConfig.model_validate(project["config"]).for_agent("bug-fixer").model_dump(mode="json"), config_commit=project["commit"])
     sync_db.add_all([Task(id="T-9", project_id=uuid.UUID(project["id"]), agent="bug-fixer", instructions="x",
                           state="running"), run])
     sync_db.commit()
@@ -252,7 +296,7 @@ def test_internal_spec_carries_environment_and_model(client, admin, sync_db, tmp
 
 
 def test_resolved_view_returns_environment_and_model(admin, tmp_path):
-    config = API_CONFIG + "services:\n  postgres: {image: 'postgres:16', ports: [5432], env: {POSTGRES_PASSWORD: '${secret:DOCS_KEY}'}}\n"
+    config = compose_config(API_CONFIG, "services:\n  postgres: {image: 'postgres:16', ports: [5432], env: {POSTGRES_PASSWORD: '${secret:DOCS_KEY}'}}\n")
     cfg = setup_configuration(admin, tmp_path, config)
     resolved = admin.get(f"/api/projects/{cfg['project']['id']}/agents/bug-fixer/resolved").json()
     assert resolved["model"] is None

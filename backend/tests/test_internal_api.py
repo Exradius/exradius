@@ -10,6 +10,7 @@ import uuid
 import pytest
 
 from exradius.crypto import hash_token
+from exradius.schemas.project_config import ProjectConfig
 from exradius.models import Attachment, ImageBuild, InfoRequest, ProjectVerification, ProviderTest, Run, Task, utcnow
 from tests.test_api import admin, client, control, make_run, setup_configuration, sync_db  # noqa: F401 - fixtures
 
@@ -192,7 +193,8 @@ def test_a_wrong_token_is_refused(client, admin, sync_db, tmp_path):
 def test_verify_spec_and_tool_reports(client, admin, sync_db, tmp_path):
     project = setup_configuration(admin, tmp_path)["project"]
     verification = ProjectVerification(project_id=uuid.UUID(project["id"]), state="running", steps=[],
-                                       token_hash=hash_token("vtok"))
+                                       token_hash=hash_token("vtok"),
+                                       config=ProjectConfig.model_validate(project["config"]).for_agent("bug-fixer").model_dump(mode="json"))
     sync_db.add(verification)
     sync_db.commit()
     auth = {"Authorization": "Bearer vtok"}
@@ -218,6 +220,19 @@ def test_verify_spec_and_tool_reports(client, admin, sync_db, tmp_path):
     row.state = "passed"
     sync_db.commit()
     assert client.get(f"{base}/spec", headers=auth).status_code == 401
+
+
+
+def test_verification_without_a_plan_does_not_use_the_project_snapshot(client, admin, sync_db, tmp_path):
+    project = setup_configuration(admin, tmp_path)["project"]
+    verification = ProjectVerification(project_id=uuid.UUID(project["id"]), state="running", steps=[],
+                                       token_hash=hash_token("vtok"))
+    sync_db.add(verification)
+    sync_db.commit()
+    response = client.get(f"/internal/verifications/{verification.id}/spec",
+                          headers={"Authorization": "Bearer vtok"})
+    assert response.status_code == 409
+    assert response.json()["detail"] == "the verification has no execution plan yet"
 
 
 def test_probe_result(client, admin, sync_db):

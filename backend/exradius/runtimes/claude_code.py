@@ -211,7 +211,8 @@ class ClaudeCodeRuntime:
             model=spec.model or None,
             cwd=spec.working_dir,
             # Claude Code's own system prompt, then the operating rules and the role (§13).
-            system_prompt={"type": "preset", "preset": "claude_code", **({"append": spec.system_prompt} if spec.system_prompt else {})},
+            system_prompt={"type": "preset", "preset": "claude_code"},
+            extra_args=self.prompt_arguments(spec),
             mcp_servers={c.name: mcp_server_config(c) for c in spec.connections},
             strict_mcp_config=True,
             # Capability is tool availability: the agent may use everything it is given.
@@ -222,6 +223,19 @@ class ClaudeCodeRuntime:
             env=self.session_environment(spec.env, self.config_dir(spec)),
             stderr=lambda line: print(line, file=sys.stderr, flush=True),
         )
+
+    @classmethod
+    def prompt_arguments(cls, spec: RunSpec) -> dict[str, str | None]:
+        """The appended system prompt as a file, not an argument: the CLI's command line
+        would hold the project's notes, so a ``pkill -f <pattern>`` they name would match
+        the CLI itself (Claude Code refuses such a command, and the agent could not stop
+        what it started)."""
+        if not spec.system_prompt:
+            return {}
+        path = cls.config_dir(spec) / "exradius-system-prompt.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(spec.system_prompt)
+        return {"append-system-prompt-file": str(path)}
 
     @staticmethod
     def config_dir(spec: RunSpec) -> Path:

@@ -455,6 +455,9 @@ class ProjectVerification(Base):
     """Of the verify Run's token (docs/kubernetes.md §13); cleared when it ends."""
     tool_reports: Mapped[dict[str, Any] | None] = mapped_column(nullable=True)
     """What the verify pod's runner listed, by connection: ok, tools, error, log."""
+    config: Mapped[dict[str, Any] | None] = mapped_column(OrderedJson, nullable=True)
+    """The current environment's resolved plan, pinned before its Run is created."""
+    run_object: Mapped[str | None] = mapped_column(String(63))
 
 
 # --- Integrations (docs/integration-api.md) ------------------------------------------------

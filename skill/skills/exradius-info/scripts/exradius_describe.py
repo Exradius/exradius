@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""An Exradius project config as Exradius reads it: every agent, connection, repository,
-service, variable, host and secret key, with the defaults filled in and with a plain
-"not set in the file" wherever the install decides.
+"""An Exradius project config as Exradius reads it: every agent, the definitions
+(connections, repositories, workstations, services) with the environments that select
+them, and each environment with what a run of it gets, with the defaults filled in and
+with a plain "not set in the file" wherever the install decides.
 
     exradius_describe.py [--agent SLUG] <config dir or exradius.yaml>
 
@@ -127,17 +128,50 @@ def connection_line(check, name, conn, cfg):
     return "; ".join(parts)
 
 
+def names(value):
+    """The strings of a selection list (``environments.<name>.repositories``, ...)."""
+    return [str(item) for item in value] if isinstance(value, list) else []
+
+
 def describe(check, raw, cfg, errors, config_path, config_root, only_agent=None):
+    """The lines of the description. ``cfg`` is the validator's result, or None for a file
+    with errors: the description then rests on the file as written."""
     out = []
     say = out.append
     project = mapping(raw.get("project"))
     slug = text(project.get("slug")) or "?"
     agents = mapping(raw.get("agents"))
     connections = mapping(raw.get("connections"))
-    users = {}
-    for agent_slug, agent in agents.items():
-        for name in mapping(agent).get("connections") or []:
-            users.setdefault(str(name), []).append(str(agent_slug))
+    services = mapping(raw.get("services"))
+    workstations = mapping(raw.get("workstations"))
+    repos = [mapping(r) for r in raw.get("repositories")] if isinstance(raw.get("repositories"), list) else []
+    environments = {str(name): mapping(body) for name, body in mapping(raw.get("environments")).items()}
+    plans = cfg.environments if cfg is not None else {}
+
+    def environment_of(agent):
+        return text(mapping(agent).get("environment"))
+
+    def agents_of(name):
+        return [str(a) for a, body in agents.items() if environment_of(body) == name]
+
+    def selected_by(field, key):
+        """`; selected by ...` for a definition, with the agents that get it."""
+        chosen = [name for name, body in environments.items()
+                  if (body.get(field) == key if field == "workstation" else key in names(body.get(field)))]
+        if not chosen:
+            return "no environment selects it, so no run %s it" % (
+                "clones" if field == "repositories" else "uses" if field == "workstation" else "starts")
+        users = [a for name in chosen for a in agents_of(name)]
+        return "selected by %s; used by %s" % (", ".join(chosen), ", ".join(users) or "no agent")
+
+    def plan_with(name):
+        return next((plan for plan in plans.values() if name in plan.connections), None)
+
+    def image_text(station):
+        station = mapping(station)
+        if text(station.get("dockerfile")):
+            return "built from %s" % station["dockerfile"]
+        return text(station.get("image")) or "neither image nor dockerfile: an error"
 
     def agent_block(agent_slug, agent):
         agent = mapping(agent)
@@ -151,12 +185,19 @@ def describe(check, raw, cfg, errors, config_path, config_root, only_agent=None)
         say("    git author %s <%s>%s" % (text(identity.get("name")) or name,
                                          email or "%s@%s.exradius.local" % (agent_slug, slug),
                                          "" if email else " (the default address)"))
-        listed = [str(n) for n in agent.get("connections") or []]
+        chosen = environment_of(agent)
+        if chosen is None:
+            say("    runs in    no environment named: an error, every agent names one")
+        elif chosen not in environments:
+            say("    runs in    environment %s, which the file does not define: an error" % chosen)
+        else:
+            say("    runs in    environment %s" % chosen)
+        listed = names(environments.get(chosen, {}).get("connections"))
         say("    tools      Claude Code's own and the built-in exradius tools (ask a question, submit the result, "
             "attachments)%s" % ("" if listed else "; no connections"))
         for name in listed:
             if name in connections:
-                say("      + %s: %s" % (name, connection_line(check, name, connections[name], cfg)))
+                say("      + %s: %s" % (name, connection_line(check, name, connections[name], plans.get(chosen))))
             else:
                 say("      + %s: not defined under connections" % name)
         role = text(agent.get("role"))
@@ -165,6 +206,55 @@ def describe(check, raw, cfg, errors, config_path, config_root, only_agent=None)
             say("    role       %d line%s; opens: %s" % (count, "" if count == 1 else "s", first_sentence(role)))
         else:
             say("    role       none: the agent has Exradius's rules, the environment and the notes only")
+
+    def environment_block(name):
+        body = environments[name]
+        users = agents_of(name)
+        say("Environment %s: %s" % (name, "agents %s" % ", ".join(users) if users else
+                                    "no agent names it (Verify still checks it)"))
+        chosen = names(body.get("repositories"))
+        say("  repos    %s" % (", ".join(
+            "%s (%s)" % (r, "push" if any(repo.get("name") == r and repo.get("push") is True for repo in repos)
+                         else "read-only") for r in chosen) if chosen else "none: /work holds no code"))
+        station = text(body.get("workstation"))
+        if station is None:
+            say("  image    not set in the file: Exradius's default image (Ubuntu 24.04 with git, curl, "
+                "build-essential)")
+        else:
+            say("  image    %s (workstation %s)" % (
+                image_text(workstations[station]) if station in workstations else "not defined: an error", station))
+        memory = text(mapping(body.get("resources")).get("memory"))
+        say("  memory   %s" % (memory + " (the pod's request and limit)" if memory else
+                               "not set: no request, no limit"))
+        setup = body.get("setup") if isinstance(body.get("setup"), list) else []
+        say("  setup    %d command%s%s" % (len(setup), "" if len(setup) == 1 else "s",
+                                           ", run in /work before every task" if setup else ""))
+        for command in setup:
+            say("    - %s" % " ".join(str(command).split())[:160])
+        cache = names(body.get("cache"))
+        if cache:
+            say("  cache    kept across this environment's runs: %s" % ", ".join(cache))
+        say("  services %s" % (", ".join(names(body.get("services"))) or "none"))
+        say("  tools    %s" % (", ".join(names(body.get("connections"))) or
+                               "no connections: Claude Code's own and the built-in exradius tools"))
+        env = mapping(body.get("env"))
+        plain = [str(k) for k, v in env.items() if not check.SECRET_REF.search(str(v))]
+        secret = ["%s (%s)" % (k, ", ".join(secrets_in(check, v))) for k, v in env.items()
+                  if check.SECRET_REF.search(str(v))]
+        if plain:
+            say("  plain    %s" % ", ".join(plain))
+        if secret:
+            say("  secret   %s" % ", ".join(secret))
+        if name in plans:
+            hosts = check.allowed_hosts(plans[name])
+        else:
+            hosts = names(mapping(body.get("network")).get("allow"))
+        say("  allowed  %s" % (", ".join(hosts) if hosts else "no host from the file"))
+        needs = [repo.get("credential") for repo in repos if repo.get("name") in chosen]
+        needs += [services.get(n) for n in names(body.get("services"))]
+        needs += [connections.get(n) for n in names(body.get("connections"))]
+        keys = secrets_in(check, needs + [env])
+        say("  keys     %s" % (", ".join(keys) if keys else "none: its runs need no secret"))
 
     if only_agent is not None:
         if only_agent not in agents:
@@ -177,6 +267,10 @@ def describe(check, raw, cfg, errors, config_path, config_root, only_agent=None)
             say("    The role in full:")
             for line in role.rstrip().splitlines():
                 say("      " + line)
+        chosen = environment_of(agents[only_agent])
+        if chosen in environments:
+            say("")
+            environment_block(chosen)
         return out
 
     say("Project %s%s" % (slug, " (%s)" % project["name"] if text(project.get("name")) else ""))
@@ -199,7 +293,7 @@ def describe(check, raw, cfg, errors, config_path, config_root, only_agent=None)
             say("           " + error)
 
     say("")
-    say("Agents (%d)" % len(agents))
+    say("Agents (%d), each in the environment it names" % len(agents))
     for agent_slug, agent in agents.items():
         agent_block(agent_slug, agent)
     say("  a task that names no agent: %s" % (
@@ -208,49 +302,28 @@ def describe(check, raw, cfg, errors, config_path, config_root, only_agent=None)
         "install, and without it such a task is rejected"))
 
     say("")
+    say("Definitions: a run gets only what its agent's environment selects")
     say("Connections (%d)" % len(connections))
     for name, conn in connections.items():
-        used = users.get(str(name))
-        say("  %s: %s; %s" % (name, connection_line(check, str(name), conn, cfg),
-                              "used by %s" % ", ".join(used) if used else "no agent lists it, so no run starts it"))
+        say("  %s: %s; %s" % (name, connection_line(check, str(name), conn, plan_with(name)),
+                              selected_by("connections", name)))
     if not connections:
         say("  none")
-
-    say("")
-    repos = raw.get("repositories") if isinstance(raw.get("repositories"), list) else []
     say("Repositories (%d), each cloned into /work/<name>" % len(repos))
     for repo in repos:
-        repo = mapping(repo)
         keys = secrets_in(check, repo.get("credential"))
-        say("  %s: %s, branch %s, %s, %s" % (
+        say("  %s: %s, branch %s, %s, %s; %s" % (
             repo.get("name"), repo.get("url"), text(repo.get("branch")) or "the remote's default",
             "agents may push" if repo.get("push") is True else "read-only (agents attach a patch)",
-            "credential %s" % ", ".join(keys) if keys else "no credential (public)"))
+            "credential %s" % ", ".join(keys) if keys else "no credential (public)",
+            selected_by("repositories", repo.get("name"))))
     if not repos:
         say("  none")
-
-    say("")
-    station = mapping(raw.get("workstation"))
-    say("Workstation")
-    if text(station.get("dockerfile")):
-        say("  image    built from %s" % station["dockerfile"])
-    elif text(station.get("image")):
-        say("  image    %s" % station["image"])
-    else:
-        say("  image    not set in the file: Exradius's default image (Ubuntu 24.04 with git, curl, build-essential)")
-    memory = text(mapping(raw.get("resources")).get("memory"))
-    say("  memory   %s" % (memory + " (the pod's request and limit)" if memory else "not set: no request, no limit"))
-    setup = station.get("setup") if isinstance(station.get("setup"), list) else []
-    say("  setup    %d command%s, run in /work before every task" % (len(setup), "" if len(setup) == 1 else "s"))
-    for command in setup:
-        say("    - %s" % " ".join(str(command).split())[:160])
-    cache = station.get("cache") if isinstance(station.get("cache"), list) else []
-    if cache:
-        say("  cache    kept across runs: %s" % ", ".join(
-            str(mapping(c).get("path", c)) if isinstance(c, dict) else str(c) for c in cache))
-
-    services = mapping(raw.get("services"))
-    say("")
+    say("Workstations (%d)" % len(workstations))
+    for name, station in workstations.items():
+        say("  %s: %s; %s" % (name, image_text(station), selected_by("workstation", name)))
+    if not workstations:
+        say("  none: every environment runs in Exradius's default image")
     say("Services (%d), on the run's localhost by name" % len(services))
     for name, service in services.items():
         service = mapping(service)
@@ -258,34 +331,24 @@ def describe(check, raw, cfg, errors, config_path, config_root, only_agent=None)
         how = "command" if "command" in ready else "tcp %s" % ready["tcp"] if "tcp" in ready else \
             "the image's HEALTHCHECK, else running"
         ports = service.get("ports") if isinstance(service.get("ports"), list) else []
-        say("  %s: %s, ports %s, ready by %s%s" % (
+        say("  %s: %s, ports %s, ready by %s%s; %s" % (
             name, text(service.get("image")) or "built from %s" % service.get("dockerfile"),
             ", ".join(str(p) for p in ports) or "none listed", how,
-            ", memory %s" % service["memory"] if text(service.get("memory")) else ""))
+            ", memory %s" % service["memory"] if text(service.get("memory")) else "",
+            selected_by("services", name)))
     if not services:
         say("  none")
 
-    env = mapping(raw.get("env"))
+    for name in environments:
+        say("")
+        environment_block(name)
+    if not environments:
+        say("")
+        say("Environments: none, an error (every agent names one)")
     say("")
-    say("Environment of setup and the agent (%d; names only)" % len(env))
-    plain = [str(k) for k, v in env.items() if not check.SECRET_REF.search(str(v))]
-    secret = ["%s (%s)" % (k, ", ".join(secrets_in(check, v))) for k, v in env.items()
-              if check.SECRET_REF.search(str(v))]
-    if plain:
-        say("  plain    %s" % ", ".join(plain))
-    if secret:
-        say("  secret   %s" % ", ".join(secret))
-
-    say("")
-    say("Network of the agent")
-    say("  always   its model, the project's repositories (git), HTTP connections with a secret header")
-    if cfg is not None:
-        hosts = check.allowed_hosts(cfg)
-        say("  allowed  %s" % (", ".join(hosts) if hosts else "nothing else from the file"))
-    else:
-        allow = mapping(raw.get("network")).get("allow")
-        say("  allowed  %s" % (", ".join(str(h) for h in allow) if isinstance(allow, list) else "nothing else"))
-    say("           plus what the install allows every project (not in the file); setup reaches any public host")
+    say("In every environment the agent also reaches its model, the selected repositories (git) and HTTP")
+    say("connections with a secret header, and what the install allows every project (not in the file);")
+    say("setup reaches any public host.")
 
     places = secret_places(check, raw)
     say("")

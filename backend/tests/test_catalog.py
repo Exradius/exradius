@@ -19,7 +19,15 @@ from exradius.schemas.project_config import parse_config
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "skill" / "skills" / "exradius-project" / "scripts" / "exradius_check.py"
-MINIMAL = "version: 1\nproject: {slug: p}\nagents:\n  a: {}\n"
+MINIMAL = """\
+version: 2
+project: {slug: p}
+agents:
+  a: {environment: a}
+environments:
+  a:
+    connections: []
+"""
 
 PINS = {
     "gitlab": "@zereight/mcp-gitlab@2.3.14",

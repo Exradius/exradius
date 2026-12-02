@@ -17,6 +17,7 @@ from exradius.worker import git_identity, run_objects
 from exradius.worker.diagnose import diagnose
 from exradius.worker.registry import ImageConfigs, parse_reference, ready_from_healthcheck
 from exradius.runner import workspace
+from tests.config_factory import compose_config
 from tests.conftest import BASE_CONFIG, commit_config, git
 from tests.test_run_manager import (  # noqa: F401 - fixtures
     add_store, cluster, execute, manager, published, results, set_config, states, submit_task,
@@ -24,7 +25,15 @@ from tests.test_run_manager import (  # noqa: F401 - fixtures
 from tests.test_api import admin, client, control, setup_configuration  # noqa: F401 - fixtures
 from tests.test_verification import get, names_and_states, new_verification, verify, verifier  # noqa: F401
 
-MINIMAL = "version: 1\nproject: {slug: p}\nagents:\n  a: {}\n"
+MINIMAL = """\
+version: 2
+project: {slug: p}
+agents:
+  a: {environment: a}
+environments:
+  a:
+    connections: []
+"""
 
 SERVICES = """\
 secret_store: billing
@@ -59,25 +68,25 @@ def errors(text: str) -> list[str]:
 
 
 def test_services_share_localhost_so_ports_are_unique_across_them():
-    assert errors(MINIMAL + "services:\n  a: {image: x, ports: [5432]}\n  b: {image: y, ports: [6379, 5432]}\n") == [
-        "services.b.ports: 5432 is also a port of service a; services share the run's localhost, "
+    assert errors(compose_config(MINIMAL, "services:\n  a: {image: x, ports: [5432]}\n  b: {image: y, ports: [6379, 5432]}\n")) == [
+        "environments.a.services.b.ports: 5432 is also a port of service a; services share the run's localhost, "
         "so each port is one service's"]
-    assert parse_config(MINIMAL + "services:\n  a: {image: x, ports: [5432]}\n  b: {image: y, ports: [6379]}\n").config
+    assert parse_config(compose_config(MINIMAL, "services:\n  a: {image: x, ports: [5432]}\n  b: {image: y, ports: [6379]}\n")).config
 
 
 def test_localhost_is_reserved_and_names_fit_a_container_name():
-    assert errors(MINIMAL + "services:\n  localhost: {image: x}\n") == ["services.localhost: the name 'localhost' is reserved"]
+    assert errors(compose_config(MINIMAL, "services:\n  localhost: {image: x}\n")) == ["services.localhost: the name 'localhost' is reserved"]
     long = "s" * 56
-    assert errors(MINIMAL + f"services:\n  {long}: {{image: x}}\n") == [
+    assert errors(compose_config(MINIMAL, f"services:\n  {long}: {{image: x}}\n")) == [
         f"services.{long}: service names are at most 55 characters"]
-    assert parse_config(MINIMAL + f"services:\n  {'s' * 55}: {{image: x}}\n").config
+    assert parse_config(compose_config(MINIMAL, f"services:\n  {'s' * 55}: {{image: x}}\n")).config
 
 
 # The Run spec ---------------------------------------------------------------------------------
 
 
 def task_objects(config_text: str, **kwargs):
-    config = parse_config(BASE_CONFIG + config_text).config
+    config = parse_config(compose_config(BASE_CONFIG, config_text)).config.for_agent("bug-fixer")
     assert config is not None
     return config, run_objects.task_run(
         run_id=uuid.uuid4(), namespace="exradius-runs", task_id="T-1", project="billing-platform", config=config,
@@ -106,7 +115,7 @@ def test_services_in_the_run_spec_are_secret_free():
     assert "hunter2" not in json.dumps(objects.run)
     # The workstation carries the secret its services use, under its own name.
     assert {"name": "DB_PASSWORD", "secretKey": "env.DB_PASSWORD"} in spec["workstation"]["env"]
-    assert spec["workstation"]["caches"] == [{"path": "/home/runner/.cache/uv", "name": "0-cache_uv"}]
+    assert spec["workstation"]["caches"] == [{"path": "/home/runner/.cache/uv", "name": "env-13209792c477-0-cache_uv"}]
 
 
 def test_a_built_service_image_and_no_healthcheck():
@@ -243,8 +252,7 @@ async def test_a_service_killed_under_its_declared_memory(manager, sessions, sto
 
 
 async def test_verify_starts_the_services_before_setup(verifier, sessions, cluster, configured, box, remote_repo):
-    commit_config(configured["remote"], {"exradius.yaml": BASE_CONFIG + SERVICES + (
-        "  setup: [make migrate]\nrepositories:\n  - {name: app, url: %s}\n" % remote_repo)})
+    commit_config(configured["remote"], {"exradius.yaml": compose_config(BASE_CONFIG, SERVICES + "  setup: [make migrate]\nrepositories:\n  - {name: app, url: %s}\n" % remote_repo)})
     await add_store(sessions, box, "billing", DB_PASSWORD="hunter2")
     cluster.tool_reports = {"docs": {"ok": True, "tools": [{"name": "search"}], "error": None, "log": ""}}
     vid = await new_verification(sessions, configured["project"].id)
@@ -252,7 +260,7 @@ async def test_verify_starts_the_services_before_setup(verifier, sessions, clust
     verification = await get(sessions, vid)
     assert verification.state == "passed", verification.error
     assert names_and_states(verification) == [
-        ("Read config", "passed"), ("Prepare workspace", "passed"), ("Clone app (default branch)", "passed"),
+        ("Read config", "passed"), ("Resolve environment bug-fixer", "passed"), ("Prepare workspace", "passed"), ("Clone app (default branch)", "passed"),
         ("Start service postgres", "passed"), ("Start service cache", "passed"), ("Start service mail", "passed"),
         ("Setup: make migrate", "passed"), ("List tools docs", "passed"),
     ]

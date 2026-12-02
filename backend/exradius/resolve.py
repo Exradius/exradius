@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from exradius.schemas.project_config import SECRET_REF, ProjectConfig, ServiceDef
+from exradius.schemas.project_config import SECRET_REF, ExecutionPlan, ProjectConfig, ServiceDef
 from exradius.git import RepoSpec
 
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -70,11 +70,11 @@ def connection_view(definition: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def agent_connection_specs(config: ProjectConfig, agent: str, secrets: StoreValues) -> list[dict[str, Any]]:
-    return [connection_spec(config.connection_definition(name), secrets) for name in config.agents[agent].connections]
+def agent_connection_specs(config: ProjectConfig | ExecutionPlan, agent: str, secrets: StoreValues) -> list[dict[str, Any]]:
+    return [connection_spec(config.connection_definition(name), secrets) for name in config.connection_names(agent)]
 
 
-def exported_secrets(config: ProjectConfig) -> list[str]:
+def exported_secrets(config: ProjectConfig | ExecutionPlan) -> list[str]:
     """Secrets the workstation carries under their own names: those its services' settings
     use, so the environment section can show them as ``$NAME``. Repository credentials
     and connection values are used only by reference."""
@@ -85,7 +85,7 @@ def exported_secrets(config: ProjectConfig) -> list[str]:
     return sorted(names)
 
 
-def workstation_environment(config: ProjectConfig, secrets: StoreValues) -> dict[str, str]:
+def workstation_environment(config: ProjectConfig | ExecutionPlan, secrets: StoreValues) -> dict[str, str]:
     """The project's ``env`` with secrets substituted, plus ``exported_secrets``; for setup
     commands and the run container alike."""
     env = {name: secrets.lookup(name) for name in exported_secrets(config)}
@@ -97,7 +97,7 @@ def service_environment(service: ServiceDef, secrets: StoreValues) -> dict[str, 
     return {k: substitute(v, secrets) for k, v in service.env.items()}
 
 
-def repo_specs(config: ProjectConfig, secrets: StoreValues | None) -> list[RepoSpec]:
+def repo_specs(config: ProjectConfig | ExecutionPlan, secrets: StoreValues | None) -> list[RepoSpec]:
     """The repositories with their credentials (``secrets=None`` leaves them out)."""
     return [
         RepoSpec(

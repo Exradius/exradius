@@ -24,14 +24,14 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Response
 
 from exradius.api.deps import DB, AppState, State
 from exradius.git import basic_header
-from exradius.models import EgressRecord, Project, ProjectVerification, Provider, ProviderTest, Run
+from exradius.models import EgressRecord, ProjectVerification, Provider, ProviderTest, Run
 from exradius.network import agent_connections, allowed_hosts, proxied
-from exradius.project_state import cached, store_values
+from exradius.project_state import store_values
 from exradius.providers import model_route
 from exradius.resolve import StoreError, StoreValues, connection_spec, repo_specs
 from exradius.runtimes import RuntimeName, runtime_class
 from exradius.schemas import internal as i
-from exradius.schemas.project_config import ProjectConfig
+from exradius.schemas.project_config import ExecutionPlan
 from exradius.secret_backends import StoreUnreachable
 from exradius.worker.run_objects import parse_name
 
@@ -95,7 +95,7 @@ async def authenticated_egress(state: State, authorization: Annotated[str | None
 Egress = Annotated[None, Depends(authenticated_egress)]
 
 
-def _repositories(config: ProjectConfig, secrets: StoreValues) -> list[i.EgressRepository]:
+def _repositories(config: ExecutionPlan, secrets: StoreValues) -> list[i.EgressRepository]:
     out = []
     for repo in repo_specs(config, secrets):
         headers = {"Authorization": basic_header(repo.auth)} if repo.auth else {}
@@ -103,7 +103,7 @@ def _repositories(config: ProjectConfig, secrets: StoreValues) -> list[i.EgressR
     return out
 
 
-def _connections(config: ProjectConfig, names: list[str], secrets: StoreValues) -> list[i.EgressConnection]:
+def _connections(config: ExecutionPlan, names: list[str], secrets: StoreValues) -> list[i.EgressConnection]:
     out = []
     for name in names:
         definition = config.connection_definition(name)
@@ -139,7 +139,7 @@ async def policy(name: str, session: DB, state: State, _: Egress):
             run = await session.get(Run, object_id)
             if run is None or run.ended_at is not None or run.config is None:
                 raise HTTPException(404, "the run is not active")
-            config = ProjectConfig.model_validate(run.config, strict=False)
+            config = ExecutionPlan.model_validate(run.config, strict=False)
             agent = run.task.agent
             if agent not in config.agents:
                 raise HTTPException(404, "the run's agent is gone from its config")
@@ -155,11 +155,11 @@ async def policy(name: str, session: DB, state: State, _: Egress):
             verification = await session.get(ProjectVerification, object_id)
             if verification is None or verification.state not in ("pending", "running"):
                 raise HTTPException(404, "the verification is not open")
-            project = await session.get(Project, verification.project_id)
-            snapshot = cached(project) if project else None
-            if snapshot is None or snapshot.config is None:
-                raise HTTPException(404, "the project's config is not readable")
-            config = snapshot.config
+            if verification.config is None:
+                raise HTTPException(404, "the verification has no execution plan yet")
+            if name != verification.run_object:
+                raise HTTPException(404, "the verification environment is no longer active")
+            config = ExecutionPlan.model_validate(verification.config, strict=False)
             secrets = await store_values(session, state.secrets, verification.project_id, config)
             return i.EgressPolicy(
                 run=name, allow=allowed_hosts(config, None, install),

@@ -23,6 +23,7 @@ from exradius.runtimes.base import PROBE_PREFIX
 from exradius.runtimes.claude_code import OAUTH_NOTICE, ClaudeCodeRuntime
 from exradius.worker.provider_test import ProviderTester
 from tests.test_api import admin, client, control, sync_db  # noqa: F401 - fixtures
+from tests.config_factory import compose_config
 from tests.conftest import BASE_CONFIG, commit_config, make_config_repo
 from tests.fakes import runner
 from tests.test_run_manager import cluster, execute, manager, published, states, submit_task  # noqa: F401
@@ -146,12 +147,14 @@ def test_exactly_one_default(admin, sync_db):
 
 
 AGENTS_CONFIG = """\
-version: 1
+version: 2
 project: {slug: p}
+environments:
+  tools: {}
 agents:
-  a: {provider: %s}
-  b: {provider: subscription}
-  c: {provider: anthropic}
+  a: {environment: tools, provider: %s}
+  b: {environment: tools, provider: subscription}
+  c: {environment: tools, provider: anthropic}
 """
 
 
@@ -180,7 +183,7 @@ def test_delete_refusals(admin, tmp_path):
 
 def test_agent_count_includes_agents_on_the_default(admin, tmp_path):
     create(admin), create(admin, **OAUTH)
-    remote = make_config_repo(tmp_path, {"exradius.yaml": AGENTS_CONFIG.replace("{provider: %s}", "{}")})
+    remote = make_config_repo(tmp_path, {"exradius.yaml": AGENTS_CONFIG.replace("{environment: tools, provider: %s}", "{environment: tools}")})
     admin.post("/api/projects", json={"config_url": str(remote)})
     counts = {slug: p["agent_count"] for slug, p in providers(admin).items()}
     assert counts == {"anthropic": 2, "subscription": 1}
@@ -282,8 +285,7 @@ def test_status_shows_the_default_provider(admin, anthropic_api):
 
 async def test_api_key_provider_is_injected(manager, sessions, store, cluster, published, configured, accept):
     # Project variables with a provider variable's name do not reach the run.
-    commit_config(configured["remote"], {"exradius.yaml": BASE_CONFIG + (
-        "env:\n  ANTHROPIC_API_KEY: sk-project\n  CLAUDE_CODE_OAUTH_TOKEN: oat\n  ANTHROPIC_BASE_URL: https://evil.example\n")})
+    commit_config(configured["remote"], {"exradius.yaml": compose_config(BASE_CONFIG, "env:\n  ANTHROPIC_API_KEY: sk-project\n  CLAUDE_CODE_OAUTH_TOKEN: oat\n  ANTHROPIC_BASE_URL: https://evil.example\n")})
     run_id = await submit_task(accept, published)
     cluster.behaviours.append(runner(sessions))
     await execute(manager, cluster, run_id)

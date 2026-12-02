@@ -1,12 +1,13 @@
 # The conditions a workstation must survive
 
 Every setup command and every agent session runs in a container started from the
-workstation image with these conditions. A workstation that works on a laptop as root can
+workstation image its environment selects (the default image when it selects none), with
+these conditions. A workstation that works on a laptop as root can
 still fail here; `scripts/check.sh` reproduces all of them locally.
 
 From the inside, a run looks like a developer's own workstation: a normal user with a
-home, the project's tools, its services by host name, and a network that reaches what
-the project declared. Exradius deviates only where security requires it, and enforces each deviation at the level of the kernel,
+home, the tools of its image, the services its environment selects by host name, and a
+network that reaches what the environment declared. Exradius deviates only where security requires it, and enforces each deviation at the level of the kernel,
 Kubernetes or the command line, where no project setting, tool or agent can change it.
 Exradius runs each task as one Kubernetes pod: the setup commands, the services and the
 agent's container are containers of that pod.
@@ -25,8 +26,8 @@ agent's container are containers of that pod.
    dependency goes into the workstation Dockerfile; project dependencies are installed by
    the setup commands into `/work` and the home.
 3. **The agent's network is an allowlist.** Setup commands reach any public host. The
-   agent reaches only its model, the project's repositories (git only), its connections
-   and the hosts in `network.allow`. What setup did not download, the agent can download
+   agent reaches only its model, the environment's selected repositories (git only), its connections
+   and the hosts in its environment's `network.allow`. What setup did not download, the agent can download
    only from a listed host (network.md).
 
 ## The image
@@ -74,7 +75,7 @@ agent's container are containers of that pod.
     working directory of setup commands and of the agent;
   - `/home/runner`: the run's home, empty at the start of a run;
   - `/tmp`: the run's temporary directory (mode 1777), empty at the start;
-  - each `workstation.cache` folder (schema.md), mounted at its path from the project's
+  - each `environments.<name>.cache` folder (schema.md), mounted at its path from the project's
     volume, which outlives the run: the same folders in every run of the project,
     concurrent ones included.
 - `/work`, the home and `/tmp` are directories **on the run's disk volume, not in memory**
@@ -84,7 +85,7 @@ agent's container are containers of that pod.
   `~/go/pkg/mod`), Yarn Berry's staging in `/tmp` and build output take disk space. They
   persist from the setup commands to the agent session and across a resumed session of
   the same task, and are removed when the task ends; a download cache listed in
-  `workstation.cache` is kept instead, so the next run does not download it again.
+  `environments.<name>.cache` is kept instead, so the next run does not download it again.
 - **Hard links do not cross bind mounts.** `/work`, the home, `/tmp` and each cache folder
   are separate mounts, so a tool that hard-links files from its store into the project
   (pnpm into `node_modules`, uv into `.venv`) copies them instead. pnpm and uv fall back to
@@ -96,16 +97,18 @@ agent's container are containers of that pod.
   run time. Prepare shared tool state (corepack's cache, uv's Python installs, a Maven
   repository) in the Dockerfile under a world-readable path (`chmod -R a+rX`) and point
   the tool at it with an `ENV`, or copy it into the home in a setup command.
-- Repositories are cloned as uid 1000 from mirrors on the project's volume, before the
-  services and the setup commands. Git runs with
+- The repositories the environment selects are cloned as uid 1000 from mirrors on the
+  project's volume, before the services and the setup commands. An environment that
+  selects none has an empty `/work`. Git runs with
   `safe.directory=*` (set through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0`),
   so ownership warnings do not occur. The agent's git identity and push credential are
   configured by Exradius.
 
 ## The environment
 
-- The project's `env`, with `${secret:NAME}` resolved from the store.
-- Every secret a service's `env` references, under its own name.
+- The environment's `env` (`environments.<name>.env`), with `${secret:NAME}` resolved
+  from the store.
+- Every secret a selected service's `env` references, under its own name.
 - `HOME=/home/runner`, `EXRADIUS_WORK_DIR=/work`, `EXRADIUS_STATE_DIR` (the agent
   runtime's state).
 - The image's own `ENV` lines (`PATH`, `JAVA_HOME`, `COREPACK_HOME`, ...).
@@ -115,12 +118,12 @@ agent's container are containers of that pod.
   Do not set or unset them in `env`. `NO_PROXY` names `localhost`, `127.0.0.1`, `::1` and
   the services, not the run's own address (network.md). Services get the same variables.
 - No model key, no repository credential, no token of Exradius: the egress proxy adds
-  those outside the pod. The secrets in the environment are the ones `env` and the
-  services' `env` reference, and the agent can read them.
+  those outside the pod. The secrets in the workstation are the ones the environment's
+  `env` and its selected services' `env` reference, and the agent can read them.
 
 ## Memory
 
-- `resources.memory` is the workstation's request and limit, and a service's `memory` the
+- `environments.<name>.resources.memory` is the workstation's request and limit, and a service's `memory` the
   service's. A process that goes over it is killed (exit 137) and the run fails with
   "exceeded its declared memory". Without a declaration there is no limit: the run
   competes for the node's memory with every other run.
@@ -132,7 +135,7 @@ agent's container are containers of that pod.
 
 - Every request leaves through Exradius's egress proxy; nothing has a direct route out
   (network.md). Setup reaches any public host; the agent only its model, the
-  repositories, its connections and `network.allow`. Private addresses are refused in
+  selected repositories, its connections and the environment's `network.allow`. Private addresses are refused in
   every phase unless the install allows them. Only HTTP and HTTPS leave the pod.
 - The services and the workstation share one network namespace, the pod's: each service
   is reached by its name, which resolves to `127.0.0.1` (`postgres:5432` and

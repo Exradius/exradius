@@ -106,7 +106,7 @@ export function VerificationView({ v }: { v: Verification }) {
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center gap-2">
             <Spinner size={13} />
-            <Mono className="text-[13px] text-fg">{current.name}</Mono>
+            <Mono className="text-[13px] text-fg">{current.environment && `${current.environment} · `}{current.name}</Mono>
             {current.started_at && <span className="text-xs tabular text-subtle">{duration(between(current.started_at, null))}</span>}
           </div>
           {current.log && <Log text={current.log} />}
@@ -124,7 +124,7 @@ function Failure({ step, diagnosis }: { step: VerificationStep; diagnosis?: stri
     <div className="flex flex-col gap-2.5 rounded-lg border border-err/30 p-3">
       <div className="flex items-center gap-2">
         <span className="flex size-[18px] items-center justify-center rounded-full bg-err text-white"><Icon name="x" size={11} strokeWidth={2.5} /></span>
-        <span className="text-sm font-medium text-fg">{command ? "Setup" : step.name}</span>
+        <span className="text-sm font-medium text-fg">{step.environment && `${step.environment} · `}{command ? "Setup" : step.name}</span>
       </div>
       {diagnosis && <p className="text-sm text-fg">{diagnosis}</p>}
       {command && <pre className="rounded-md bg-surface-2 px-3 py-1.5 font-mono text-[12px] whitespace-pre-wrap text-fg">$ {command}</pre>}
@@ -195,7 +195,7 @@ function Step({ step, last, quiet }: { step: VerificationStep; last: boolean; qu
           className={cn("flex w-full items-center gap-2 rounded-md py-1.5 text-left", expandable && "hover:text-fg")}
         >
           <span className={cn("min-w-0 flex-1 truncate font-mono text-[12.5px]", step.state === "skipped" || step.state === "pending" ? "text-subtle" : "text-fg")}>
-            {step.name}
+            {step.environment && `${step.environment} · `}{step.name}
           </span>
           <span className="text-xs tabular text-subtle">{step.ended_at || step.state === "running" ? duration(ms) : step.state}</span>
           {expandable && <Icon name="chevronDown" size={13} className={cn("text-subtle transition-transform", !open && "-rotate-90")} />}

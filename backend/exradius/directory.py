@@ -65,10 +65,15 @@ async def build(session: AsyncSession, backends: SecretBackends | None = None) -
         snapshot = cached(project) or ProjectConfigSnapshot.unreadable("the config has not been read yet")
         health = await assess(session, project, snapshot, backends, retry=False)
         config = snapshot.config
+        runnable = health.runnable or health.store_unreachable
+        if config is not None:
+            environments = {agent.environment for agent in config.agents.values()}
+            checks = [health.for_keys(config.for_environment(name).secret_names()) for name in environments]
+            runnable = any(check.runnable or check.store_unreachable for check in checks)
         entries.append({
             "slug": project.slug,
             "name": config.project.display_name if config is not None else project.slug,
-            "runnable": health.runnable or health.store_unreachable,
+            "runnable": runnable,
             # A config with errors has no repositories or agents to list (§4).
             "repositories": [] if config is None else [
                 {"name": repo.name, "url": without_userinfo(repo.url)} for repo in config.repositories

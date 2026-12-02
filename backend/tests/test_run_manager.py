@@ -16,6 +16,7 @@ from exradius.models import Artifact, ImageBuild, InfoRequest, Project, Run, Sec
 from exradius.states import State
 from exradius.worker.intake import accept_answer
 from exradius.worker.runs import RunManager
+from tests.config_factory import compose_config
 from tests.conftest import BASE_CONFIG, commit_config
 from tests.fakes import FakeCluster, FakeImageConfigs, runner
 
@@ -69,7 +70,7 @@ async def execute(manager, cluster, run_id) -> None:
 
 
 async def set_config(configured, extra: str) -> str:
-    return commit_config(configured["remote"], {"exradius.yaml": BASE_CONFIG + extra})
+    return commit_config(configured["remote"], {"exradius.yaml": compose_config(BASE_CONFIG, extra)})
 
 
 async def add_store(sessions, box, name: str, **values: str) -> None:
@@ -152,6 +153,7 @@ async def test_completed_run(manager, sessions, store, cluster, published, setti
         assert run.agent_snapshot == {
             "slug": "bug-fixer", "name": "Bug fixer", "model": None, "provider": None, "runtime": "claude_code",
             "identity": {"name": "Bug Fixer Bot", "email": "bug-fixer@agents.example"}, "connections": ["docs"],
+            "environment": "bug-fixer",
         }
         assert (await session.get(Task, "T-1")).state == State.COMPLETED
     assert cluster.deleted == [name] and name not in cluster.runs  # pod, workspace and Secret go with it
@@ -191,7 +193,7 @@ async def test_config_is_read_in_preparing(manager, sessions, store, cluster, pu
 
 async def test_agent_removed_before_preparing(manager, sessions, store, cluster, published, configured, accept):
     run_id = await submit_task(accept, published, agent="scout")
-    commit_config(configured["remote"], {"exradius.yaml": BASE_CONFIG.replace("  scout:\n    role: You investigate.\n", "")})
+    commit_config(configured["remote"], {"exradius.yaml": BASE_CONFIG.replace("  scout:\n    role: You investigate.\n    environment: bug-fixer\n", "")})
     await execute(manager, cluster, run_id)
     [result] = results(published)
     assert result["error"] == "agent 'scout' is no longer defined in project 'billing-platform'"
@@ -725,3 +727,57 @@ async def test_public_cancel_through_the_worker(settings, sessions, store, clust
         assert len(worker.publisher.envelopes) == 2
     finally:
         await worker.engine.dispose()
+
+
+async def test_tools_only_environment_ignores_unselected_resources_and_missing_secrets(
+    manager, sessions, cluster, published, configured, accept,
+):
+    from tests.test_environments import CONFIG
+
+    text = CONFIG.replace("slug: example", "slug: billing-platform").replace(
+        "dockerfile: docker/Dockerfile", "image: development:1")
+    commit_config(configured["remote"], {"exradius.yaml": text})
+    run_id = await submit_task(accept, published, agent="reviewer")
+    cluster.behaviours.append(runner(sessions))
+    await execute(manager, cluster, run_id)
+    assert states(published) == ["queued", "preparing", "running", "completed"]
+    [created] = cluster.created
+    assert created["spec"]["repositories"] == []
+    assert created["spec"]["services"] == []
+    assert created["spec"]["workstation"]["setup"] == []
+    assert cluster.builds == {}
+    async with sessions() as session:
+        row = await session.get(Run, run_id)
+        assert row.agent_snapshot["environment"] == "empty"
+        assert row.agent_snapshot["connections"] == []
+        assert row.config["connections"] == {} and row.config["services"] == {}
+        assert "REPORTING_TOKEN" not in json.dumps(row.config)
+        from exradius.directory import build
+        directory = await build(session, manager.backends)
+        assert directory["projects"][0]["runnable"] is True
+
+
+async def test_development_run_uses_its_selected_services_and_secrets(
+    manager, sessions, cluster, published, configured, accept, remote_repo, box,
+):
+    from tests.test_environments import CONFIG
+
+    text = CONFIG.replace("slug: example", "slug: billing-platform").replace(
+        "dockerfile: docker/Dockerfile", "image: development:1").replace(
+        "https://github.com/example/app.git", str(remote_repo))
+    commit_config(configured["remote"], {"exradius.yaml": text})
+    await add_store(sessions, box, "team", GIT_TOKEN="git-test", DB_PASSWORD="db-test")
+    run_id = await submit_task(accept, published, agent="developer")
+    cluster.behaviours.append(runner(sessions))
+    await execute(manager, cluster, run_id)
+    assert states(published) == ["queued", "preparing", "running", "completed"]
+    [created] = cluster.created
+    spec = created["spec"]
+    assert [repo["folder"] for repo in spec["repositories"]] == ["app"]
+    assert [service["name"] for service in spec["services"]] == ["db"]
+    assert spec["workstation"]["image"] == "development:1"
+    assert spec["workstation"]["memory"] == "2Gi"
+    assert spec["workstation"]["setup"] == ["./bootstrap.sh"]
+    assert cluster.envs[0]["DATABASE_URL"] == "postgres://app:db-test@db/app"
+    assert "REPORTING_TOKEN" not in cluster.envs[0]
+    assert "db-test" not in json.dumps(spec)

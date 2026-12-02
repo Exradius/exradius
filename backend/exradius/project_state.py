@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from sqlalchemy import select
@@ -23,7 +23,7 @@ from exradius.config_repo import ConfigReadError, ProjectConfigSnapshot
 from exradius.crypto import SecretBox
 from exradius.models import GitCredential, Project, SecretStore, SecretStoreProject
 from exradius.resolve import StoreError, StoreValues
-from exradius.schemas.project_config import ProjectConfig
+from exradius.schemas.project_config import ProjectResources
 from exradius.secret_backends import SecretBackends, StoreUnreachable
 
 
@@ -86,7 +86,7 @@ def no_store(store: str) -> str:
 
 
 async def store_values(session: AsyncSession, backends: SecretBackends, project_id: uuid.UUID,
-                       config: ProjectConfig) -> StoreValues:
+                       config: ProjectResources) -> StoreValues:
     """The values the config references, from the store it names, read now for
     ``project_id``: the one way a run, a verification or the egress proxy gets secret
     values. A config that references no secret needs no store. A store that does not exist
@@ -123,6 +123,10 @@ class Health:
     store_error: str | None = None
     """Why the store's backend could not say which keys it holds (``StoreUnreachable``);
     the keys are then neither present nor missing."""
+
+    def for_keys(self, required: list[str]) -> Health:
+        """Reuse a store assessment for one environment without another backend request."""
+        return replace(self, required_keys=required, missing_keys=[key for key in required if key in self.missing_keys])
 
     @property
     def reason(self) -> str | None:
@@ -179,16 +183,20 @@ def slug_errors(project: Project, snapshot: ProjectConfigSnapshot) -> list[str]:
 
 
 async def assess(session: AsyncSession, project: Project, snapshot: ProjectConfigSnapshot,
-                 backends: SecretBackends, *, retry: bool = True) -> Health:
+                 backends: SecretBackends, *, retry: bool = True, agent: str | None = None,
+                 check_secrets: bool = True) -> Health:
     """The project's health against its store. The backend is asked for key names only when
     the config references any and the store allows the project; ``retry=False`` for views
     (the panel, the directory), which ask an external backend once."""
+    required = snapshot.required_keys if check_secrets else []
+    if check_secrets and snapshot.config is not None and agent in snapshot.config.agents:
+        required = snapshot.config.for_agent(agent).secret_names()
     store = await find_store(session, snapshot.store)
     allowed = store is not None and await store_allows(session, store.id, project.id)
     keys: set[str] = set()
     error = None
     # A store that does not allow the project tells it nothing about its keys.
-    if store is not None and allowed and snapshot.required_keys:
+    if store is not None and allowed and required:
         try:
             keys = await backends.of(session, store, retry=retry).keys()
         except StoreUnreachable as exc:
@@ -198,8 +206,8 @@ async def assess(session: AsyncSession, project: Project, snapshot: ProjectConfi
         store=snapshot.store,
         store_exists=store is not None,
         store_allowed=allowed,
-        required_keys=list(snapshot.required_keys),
-        missing_keys=[] if error else [k for k in snapshot.required_keys if k not in keys],
+        required_keys=list(required),
+        missing_keys=[] if error else [k for k in required if k not in keys],
         unsupported=capabilities.unsupported(snapshot.config),
         store_error=error,
     )

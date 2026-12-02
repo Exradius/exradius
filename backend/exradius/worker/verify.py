@@ -1,8 +1,8 @@
 """Project verification: a dry run of run preparation (onboarding §3.2, config-repo.md §9,
 docs/kubernetes.md §13).
 
-"Read config" runs in the worker: commit, errors, warnings, missing keys, and whether this
-version can run the config. "Build workstation" and "Build service <name>" wait on the
+"Read config" validates the project catalogs. Each environment then resolves its selected
+resources and secrets before its own verification Run. "Build workstation" and "Build service <name>" wait on the
 image's Build object, with its log in the step, or say the image is up to date
 (docs/kubernetes.md §12). Then the worker creates a Run with ``purpose: verify``: the same
 pod as a task's, whose steps are the Run's steps ("Prepare workspace", "Clone <repo>
@@ -27,13 +27,13 @@ from sqlalchemy import select
 from exradius.crypto import hash_token, new_run_token
 from exradius.models import ConnectionTools, Project, ProjectVerification, utcnow
 from exradius.project_state import assess, read_config, remember, store_values
-from exradius.resolve import StoreError, StoreValues
-from exradius.routing import definition_hash
-from exradius.schemas.project_config import ProjectConfig
+from exradius.resolve import StoreValues
+from exradius.routing import connection_tool_key, definition_hash
+from exradius.schemas.project_config import ExecutionPlan, ProjectConfig
 from exradius.worker import run_objects
 from exradius.worker.builds import WORKSTATION, BuildFailed, BuildJob, Images, build_jobs
 from exradius.worker.diagnose import diagnose_steps
-from exradius.worker.run_objects import SERVICE_STEP, RunView, run_name, service_check, service_failure
+from exradius.worker.run_objects import SERVICE_STEP, RunView, service_check, service_failure
 from exradius.worker.runs import RunManager, exceeded_memory
 
 log = logging.getLogger(__name__)
@@ -61,12 +61,12 @@ def _tail(text: str) -> str:
     return text if len(text) <= LOG_TAIL else "…" + text[-LOG_TAIL:]
 
 
-def used_connections(config: ProjectConfig) -> list[str]:
+def used_connections(config: ExecutionPlan) -> list[str]:
     """Connections some agent uses, in file order."""
-    return [name for name in config.connections if any(name in a.connections for a in config.agents.values())]
+    return [name for name in config.connections if any(name in config.connection_names(a) for a in config.agents)]
 
 
-def run_steps(config: ProjectConfig) -> list[dict[str, Any]]:
+def run_steps(config: ExecutionPlan) -> list[dict[str, Any]]:
     """The verify Run's steps, by container (docs/kubernetes.md §13)."""
     steps = [_pending("Prepare workspace", "prepare")]
     steps += [_pending(f"Clone {repo.name} ({repo.branch or 'default branch'})", f"clone-{index}")
@@ -77,7 +77,7 @@ def run_steps(config: ProjectConfig) -> list[dict[str, Any]]:
     return steps
 
 
-def _setup_log(step: dict[str, Any], status: dict[str, Any], config: ProjectConfig) -> str:
+def _setup_log(step: dict[str, Any], status: dict[str, Any], config: ExecutionPlan) -> str:
     log_text = status.get("log") or ""
     if status.get("state") != "failed":
         return log_text
@@ -86,7 +86,7 @@ def _setup_log(step: dict[str, Any], status: dict[str, Any], config: ProjectConf
     return f"exited with {status.get('exitCode')}\n{log_text}"
 
 
-def _service_log(status: dict[str, Any], spec: dict[str, Any], config: ProjectConfig) -> str:
+def _service_log(status: dict[str, Any], spec: dict[str, Any], config: ExecutionPlan) -> str:
     """A service step: what it waits for, then how it failed with its log tail."""
     state = status.get("state")
     if state == "failed":
@@ -98,7 +98,7 @@ def _service_log(status: dict[str, Any], spec: dict[str, Any], config: ProjectCo
     return ""
 
 
-def apply_status(steps: list[dict[str, Any]], view: RunView, reports: dict[str, Any], config: ProjectConfig) -> None:
+def apply_status(steps: list[dict[str, Any]], view: RunView, reports: dict[str, Any], config: ExecutionPlan) -> None:
     """Mirror the Run's status and the runner's tool reports into the verification's steps."""
     by_container = {s.get("container"): s for s in view.steps if s.get("container")}
     for step in steps:
@@ -167,6 +167,15 @@ def finish_steps(steps: list[dict[str, Any]], view: RunView) -> None:
                 or f"the verify pod ended ({view.reason or view.phase})"
         step.update(state="failed", log=_tail(message), started_at=step["started_at"] or now, ended_at=now)
         failed = True
+    if not failed and (not view.exists or view.phase != "Succeeded"):
+        # An environment without MCP connections has no tool step to carry a runner failure.
+        runtime = _pending("Verify runtime")
+        if steps and steps[0].get("environment"):
+            runtime["environment"] = steps[0]["environment"]
+        message = "\n".join(part for part in (view.message, view.workstation.get("log")) if part)
+        runtime.update(state="failed", started_at=now, ended_at=now,
+                       log=_tail(message or "the verify runtime did not complete successfully"))
+        steps.append(runtime)
 
 
 def _store_note(health) -> str:
@@ -217,13 +226,7 @@ class ProjectVerifier:
                 snapshot = await read_config(session, self.runs.box, self.settings.cache_dir, row)
                 remember(row, snapshot)
                 await session.commit()  # before an external store is asked: no row lock meanwhile
-                health = await assess(session, row, snapshot, self.runs.backends)
-                secrets, refused = None, None
-                if health.runnable and snapshot.config is not None:
-                    try:
-                        secrets = await store_values(session, self.runs.backends, row.id, snapshot.config)
-                    except StoreError as exc:
-                        refused = str(exc)
+                health = await assess(session, row, snapshot, self.runs.backends, check_secrets=False)
                 verification = await session.get(ProjectVerification, verification_id)
                 if verification is not None:
                     verification.commit = snapshot.commit  # also when the file has errors
@@ -240,10 +243,8 @@ class ProjectVerifier:
             ]
             if health.reason is not None:
                 raise StepFailed("\n".join([health.reason, *lines]))
-            if refused is not None:
-                raise StepFailed("\n".join([refused, *lines]))
             assert snapshot.config is not None and snapshot.commit is not None
-            read.update(config=snapshot.config, commit=snapshot.commit, secrets=secrets)
+            read.update(config=snapshot.config, commit=snapshot.commit)
             return "\n".join(lines)
 
         steps: list[dict[str, Any]] = [_pending("Read config")]
@@ -251,31 +252,52 @@ class ProjectVerifier:
         error = await self._step(verification_id, steps, 0, read_config_step)
         if error is None:
             config: ProjectConfig = read["config"]
-            jobs = build_jobs(config)
-            offset = len(steps)
-            steps += [_pending(job.step) for job in jobs]
-            steps += run_steps(config)
-            await self._save(verification_id, steps)
-            images: dict[str, str] = {}
-            for index, job in enumerate(jobs, start=offset):
-                error = await self._step(verification_id, steps, index,
-                                         self._build_step(verification_id, steps, index, project_id, slug, read["commit"],
-                                                          job, images))
-                if error is not None:
-                    break
-            if error is None:
-                built = Images(
-                    workstation=images.get(WORKSTATION) or self.runs.workstation_image(config),
-                    services={name: images.get(name) or service.image or "" for name, service in config.services.items()},
-                )
-                error = await self._verify_run(verification_id, project_id, slug, read, steps,
-                                               steps[offset + len(jobs):], built)
-            else:
-                for step in steps[offset:]:
+            plans = [config.for_environment(name) for name in config.environments]
+            for plan in plans:
+                await self._verify_environment(verification_id, project_id, slug, read, plan, steps)
+            error = self._failure(steps)
+        await self._finish(verification_id, steps, slug, error)
+
+    async def _verify_environment(self, verification_id: uuid.UUID, project_id: uuid.UUID, slug: str,
+                                  read: dict[str, Any], config: ExecutionPlan, steps: list[dict[str, Any]]) -> None:
+        read = {**read, "config": config}
+        commit = read["commit"]
+        index = len(steps)
+        steps.append(_pending("Resolve environment " + config.environment_name))
+        steps[-1]["environment"] = config.environment_name
+
+        async def resolve() -> str:
+            async with self.sessions() as session:
+                secrets = await store_values(session, self.runs.backends, project_id, config)
+            for name in config.secret_names():
+                secrets.lookup(name)
+            read["secrets"] = secrets
+            return "Selected resources and required secrets are available."
+
+        if await self._step(verification_id, steps, index, resolve):
+            return
+        jobs = build_jobs(config)
+        offset = len(steps)
+        own = [_pending(job.step) for job in jobs] + run_steps(config)
+        for step in own:
+            step["environment"] = config.environment_name
+        steps.extend(own)
+        await self._save(verification_id, steps)
+        images: dict[str, str] = {}
+        for index, job in enumerate(jobs, start=offset):
+            error = await self._step(verification_id, steps, index,
+                                     self._build_step(verification_id, steps, index, project_id, slug, commit, job, images))
+            if error is not None:
+                for step in own:
                     if step["state"] == "pending":
                         step["state"] = "skipped"
                 await self._save(verification_id, steps)
-        await self._finish(verification_id, steps, slug, error)
+                return
+        built = Images(
+            workstation=images.get(WORKSTATION) or self.runs.workstation_image(config),
+            services={name: images.get(name) or service.image or "" for name, service in config.services.items()},
+        )
+        await self._verify_run(verification_id, project_id, slug, read, steps, own[len(jobs):], built)
 
     def _build_step(self, verification_id: uuid.UUID, steps: list[dict[str, Any]], index: int, project_id: uuid.UUID,
                     slug: str, commit: str, job: BuildJob, images: dict[str, str]):
@@ -304,11 +326,10 @@ class ProjectVerifier:
     async def _verify_run(self, verification_id: uuid.UUID, project_id: uuid.UUID, slug: str,
                           read: dict[str, Any], steps: list[dict[str, Any]], own: list[dict[str, Any]],
                           images: Images) -> str | None:
-        config: ProjectConfig = read["config"]
+        config: ExecutionPlan = read["config"]
         secrets: StoreValues = read["secrets"]
         healthchecks = await self.runs.healthchecks(config, images)
         token = new_run_token()
-        await self._save(verification_id, steps, token_hash=hash_token(token), tool_reports={})
         runtime = next(iter(config.agents.values())).runtime
         objects = run_objects.verify_run(
             verification_id=verification_id, namespace=self.runs.namespace, project=slug, config=config,
@@ -316,6 +337,8 @@ class ProjectVerifier:
             workstation_image=images.workstation, token=token, service_images=images.services,
             healthchecks=healthchecks,
         )
+        await self._save(verification_id, steps, token_hash=hash_token(token), tool_reports={},
+                         config=config.model_dump(mode="json"), run_object=objects.name)
         try:
             await self.runs.create(objects)
         except Exception as exc:  # recorded on the first step
@@ -333,6 +356,7 @@ class ProjectVerifier:
                 apply_status(own, view, reports, config)
                 if not view.exists or view.final:
                     finish_steps(own, view)
+                    steps.extend(own[len(before):])
                 if own != before:
                     await self._save(verification_id, steps)
                 if not view.exists or view.final:
@@ -387,7 +411,7 @@ class ProjectVerifier:
         await self._save(verification_id, steps)
         return failure
 
-    async def _store_tools(self, project_id, verification_id, commit, config: ProjectConfig, reports) -> None:
+    async def _store_tools(self, project_id, verification_id, commit, config: ExecutionPlan, reports) -> None:
         """The tools agent routing sees, for every connection whose listing succeeded."""
         for name, report in reports.items():
             if not report.get("ok") or name not in config.connections:
@@ -395,10 +419,10 @@ class ProjectVerifier:
             async with self.sessions() as session:
                 row = await session.scalar(
                     select(ConnectionTools).where(ConnectionTools.project_id == project_id,
-                                                  ConnectionTools.connection == name).with_for_update()
+                                                  ConnectionTools.connection == connection_tool_key(config, name)).with_for_update()
                 )
                 if row is None:
-                    row = ConnectionTools(project_id=project_id, connection=name)
+                    row = ConnectionTools(project_id=project_id, connection=connection_tool_key(config, name))
                     session.add(row)
                 row.definition_hash, row.tools, row.commit = definition_hash(config, name), list(report.get("tools") or []), commit
                 row.verification_id, row.listed_at = verification_id, utcnow()
@@ -445,7 +469,8 @@ class ProjectVerifier:
                     for step in verification.steps or []
                 ]
                 await session.commit()
-            await self.runs._delete_run(run_name("verify", verification_id))
+            if verification.run_object:
+                await self.runs._delete_run(verification.run_object)
             failed.append(verification_id)
         return failed
 

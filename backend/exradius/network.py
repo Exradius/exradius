@@ -19,7 +19,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from exradius import catalog
-from exradius.schemas.project_config import SECRET_REF, ProjectConfig
+from exradius.schemas.project_config import SECRET_REF, ExecutionPlan, ProjectConfig
 
 MCP_ROUTE = "/mcp/"
 """The egress proxy's connection route (egress/internal/proxy/reverse.go)."""
@@ -41,7 +41,7 @@ def proxied(definition: dict[str, Any]) -> bool:
         SECRET_REF.search(str(value)) for value in (definition.get("headers") or {}).values())
 
 
-def connection_hosts(config: ProjectConfig, name: str) -> list[str]:
+def connection_hosts(config: ProjectConfig | ExecutionPlan, name: str) -> list[str]:
     """The hosts one connection reaches besides a proxy route."""
     conn = config.connections[name]
     definition = config.connection_definition(name)
@@ -69,17 +69,21 @@ def _unique(hosts: Iterable[str]) -> list[str]:
     return out
 
 
-def agent_connections(config: ProjectConfig, agent: str | None) -> list[str]:
+def agent_connections(config: ProjectConfig | ExecutionPlan, agent: str | None) -> list[str]:
     """An agent's connections; without an agent, every connection some agent uses (a
     verify Run lists their tools)."""
     if agent is not None:
-        return list(config.agents[agent].connections)
-    return [name for name in config.connections if any(name in a.connections for a in config.agents.values())]
+        return config.connection_names(agent)
+    return [name for name in config.connections if any(name in config.connection_names(a) for a in config.agents)]
 
 
-def allowed_hosts(config: ProjectConfig, agent: str | None, install: Iterable[str] = ()) -> list[str]:
+def allowed_hosts(config: ProjectConfig | ExecutionPlan, agent: str | None, install: Iterable[str] = ()) -> list[str]:
     """The agent phase's host list, in that order: the install's, the config's, the
     connections'."""
+    if isinstance(config, ProjectConfig):
+        if agent is None:
+            raise ValueError("select an agent or an environment execution plan")
+        config = config.for_agent(agent)
     hosts = list(install) + list(config.network.allow)
     for name in agent_connections(config, agent):
         hosts += connection_hosts(config, name)

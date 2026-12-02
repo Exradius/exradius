@@ -22,6 +22,7 @@ from exradius.runner import gitconfig
 from exradius.worker import git_identity
 from exradius.worker.git_identity import Identity, workstation_git
 from exradius.worker.intake import accept_answer
+from tests.config_factory import compose_config
 from tests.conftest import BASE_CONFIG, commit_config, git
 from tests.test_run_manager import cluster, manager, published, states, submit_task  # noqa: F401
 from tests.fakes import runner
@@ -391,10 +392,8 @@ def test_push_goes_to_the_proxy_route(http_remote, remote_repo, tmp_path):
 
 async def test_every_session_of_a_run_has_the_identity(manager, sessions, store, cluster, published, configured, box,
                                                        accept):
-    commit_config(configured["remote"], {"exradius.yaml": BASE_CONFIG + (
-        "secret_store: billing\nrepositories:\n"
-        "  - {name: app, url: 'https://git.example/acme/app.git', branch: main, credential: '${secret:GIT_TOKEN}', push: true}\n"
-    )})
+    commit_config(configured["remote"], {"exradius.yaml": compose_config(BASE_CONFIG, "secret_store: billing\nrepositories:\n"
+        "  - {name: app, url: 'https://git.example/acme/app.git', branch: main, credential: '${secret:GIT_TOKEN}', push: true}\n")})
     async with sessions() as session:
         secret_store = SecretStore(name="billing")
         session.add(secret_store)

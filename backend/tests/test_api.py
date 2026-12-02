@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from exradius import downloads
 from exradius.api.app import create_app
 from exradius.crypto import hash_token
+from exradius.schemas.project_config import ProjectConfig
 from exradius.models import Artifact, GitCredential, InfoRequest, Project, Run, SecretStoreEntry, Task, TranscriptChunk, utcnow
 from tests.conftest import commit_config, make_config_repo
 
@@ -113,7 +114,7 @@ def test_login_logout(admin):
 
 
 API_CONFIG = """\
-version: 1
+version: 2
 project: {slug: billing-platform, name: Billing, description: Invoices.}
 secret_store: billing
 repositories:
@@ -121,10 +122,6 @@ repositories:
     url: https://git.example/api.git
     branch: main
     credential: ${secret:GIT_TOKEN}
-workstation:
-  setup: [make deps]
-env:
-  LOG_LEVEL: debug
 connections:
   docs:
     url: https://mcp.example/mcp
@@ -137,8 +134,20 @@ agents:
   bug-fixer:
     name: Bug fixer
     role: You fix bugs.
-    identity: {email: bug-fixer@agents.example}
-    connections: [docs, sentry]
+    identity:
+      email: bug-fixer@agents.example
+    environment: bug-fixer
+environments:
+  bug-fixer:
+    env:
+      LOG_LEVEL: debug
+    setup:
+    - make deps
+    repositories:
+    - api
+    connections:
+    - docs
+    - sentry
 """
 
 
@@ -166,7 +175,7 @@ def test_projects_are_added_by_url(admin, tmp_path):
     assert (project["slug"], project["name"], project["description"]) == ("billing-platform", "Billing", "Invoices.")
     assert project["config_branch"] is None and project["branch"] == "main" and project["path"] == "exradius.yaml"
     assert len(project["commit"]) == 40 and project["raw"] == API_CONFIG
-    assert project["agents"] == ["bug-fixer"] and project["config"]["env"] == {"LOG_LEVEL": "debug"}
+    assert project["agents"] == ["bug-fixer"] and project["config"]["environments"]["bug-fixer"]["env"] == {"LOG_LEVEL": "debug"}
     # Nothing in the store yet.
     assert project["required_keys"] == [{"name": n, "present": False} for n in ("DOCS_KEY", "GIT_TOKEN", "SENTRY_TOKEN")]
     assert project["missing_keys"] == ["DOCS_KEY", "GIT_TOKEN", "SENTRY_TOKEN"]
@@ -203,16 +212,16 @@ def admin_data_dir(admin) -> Path:
 
 
 def test_a_file_with_errors_still_creates_the_project(admin, tmp_path):
-    remote = make_config_repo(tmp_path, {".exradius/exradius.yaml": API_CONFIG.replace("\nenv:", "\nenvs:")})
+    remote = make_config_repo(tmp_path, {".exradius/exradius.yaml": API_CONFIG.replace("    env:\n      LOG_LEVEL:", "    envs:\n      LOG_LEVEL:")})
     project = admin.post("/api/projects", json={"config_url": str(remote)}).json()
     assert project["slug"] == "billing-platform" and project["path"] == ".exradius/exradius.yaml"
-    assert project["errors"] == ["envs: unknown key"] and project["health"] == "config_errors"
-    assert project["runnable"] is False and project["reason"] == "config error: envs: unknown key"
+    assert project["errors"] == ["environments.bug-fixer.envs: unknown key"] and project["health"] == "config_errors"
+    assert project["runnable"] is False and project["reason"] == "config error: environments.bug-fixer.envs: unknown key"
     assert project["config"] is None and project["agents"] == []
 
     commit_config(remote, {".exradius/exradius.yaml": API_CONFIG})
     unchanged = admin.get(f"/api/projects/{project['id']}").json()
-    assert unchanged["errors"] == ["envs: unknown key"]  # the cache, until re-read
+    assert unchanged["errors"] == ["environments.bug-fixer.envs: unknown key"]  # the cache, until re-read
     reread = admin.post(f"/api/projects/{project['id']}/reread").json()
     assert reread["errors"] == [] and reread["commit"] != project["commit"]
 
@@ -319,7 +328,7 @@ def make_run(admin, sync_db, root: Path, state="running", with_token="tok") -> t
     task = Task(id="JIRA-1", project_id=uuid.UUID(project["id"]), agent="bug-fixer",
                 instructions="Fix it.", context={"k": "v"}, correlation=None, state=state)
     run = Run(id=uuid.uuid4(), task_id="JIRA-1", state=state, token_hash=hash_token(with_token) if with_token else None,
-              config=project["config"], config_commit=project["commit"])
+              config=ProjectConfig.model_validate(project["config"]).for_agent("bug-fixer").model_dump(mode="json"), config_commit=project["commit"])
     sync_db.add_all([task, run])
     sync_db.commit()
     return "JIRA-1", str(run.id)

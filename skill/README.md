@@ -7,12 +7,12 @@ the self-hosted harness that runs AI agents on a team's repositories:
 |---|---|
 | `exradius-project` | putting a codebase on Exradius: the config, proven locally (below) |
 | `exradius-update` | a config whose code has moved on ([Keeping a config current](#keeping-a-config-current)) |
-| `exradius-agent` | a new agent, or another model, tool or role for one ([Agents](#agents)) |
+| `exradius-agent` | a new agent, or another model, role or environment for one ([Agents](#agents)) |
 | `exradius-info` | questions: what a project or an agent runs with ([Asking about a project](#asking-about-a-project)) |
 
 On the developer's machine `exradius-project`:
 
-1. reads the code (languages, tool versions the lockfiles demand, package registries,
+1. starts from what the agents will do, and for work on the code reads it (languages, tool versions the lockfiles demand, package registries,
    services from compose and CI, the checks as CI runs them, how the application is
    started in development, secret names from tracked env examples, and what the team's
    own guide says to agents), trusting CI over the README where they disagree;
@@ -20,13 +20,15 @@ On the developer's machine `exradius-project`:
    push and open pull requests, where the config lives, where tickets come from, and
    anything in the team's guide that forbids or restricts agents), and states the rest
    as assumptions;
-3. writes `exradius.yaml` (config **version 1**) with notes and agent roles an agent can
-   work from, `docker/workstation.Dockerfile` when the stock image is not enough, a
+3. writes `exradius.yaml` (config **version 2**): the repositories, workstations, services
+   and connections as definitions, an environment per kind of work that selects from
+   them, and agents that each name one, with notes and roles an agent can work from, `docker/workstation.Dockerfile` when the stock image is not enough, a
    bridge file when the team's tracker needs one, and a `README.md` for the Exradius admin
    listing every secret key with its format and where to get it, and what only the
    install can provide;
 4. checks it locally with Docker: the steps of Exradius's Verify, then the project's own
-   test and lint commands and the start of the application as an agent would run them,
+   test and lint commands for each selected environment, including application startup
+   only where the agent needs it,
    with the agent's network, and measures the memory each step needs;
 5. creates the config repository (private by default) with `gh` or a git-host MCP server,
    or prints the commands, and ends with the hand-off for the admin.
@@ -34,6 +36,30 @@ On the developer's machine `exradius-project`:
 It never asks for or reads a secret value and never calls the Exradius API. With a failed
 Verify step or task and its log, it finds whose problem it is (the config's, the store's
 or the install's), reproduces it locally and fixes what is the config's.
+
+## Agent environments
+
+Resource definitions are reusable catalogs. Each agent names one environment, which
+selects repositories, a workstation, service containers and MCP connections and owns
+setup, cache, variables, memory and network settings. A source-only reviewer can skip
+setup and services; a tools-only agent can skip code repositories entirely. An empty
+environment is valid. See [environments](skills/exradius-project/references/environments.md).
+
+A definition no environment selects is never cloned, built or started, and a list left
+out selects nothing. Agents that name the same environment share its selection; an
+agent that must have less, or other tools, names another one. What the agent uses as a
+tool is an MCP connection. What the application depends on is a service container of
+the run, or an existing service the application is pointed at through the
+environment's `env`, where the install's network lets a run reach it.
+
+Use `check.sh --validate <config>` for the whole file and
+`check.sh --environment <name> <config>` to exercise one environment with Docker (the
+name can be left out when the file has one environment). Pass only its repository
+checkouts and the commands its agents need. Caches are kept apart by project and
+environment, in Exradius and in the check. Verify checks every environment on its own.
+
+Only `version: 2` is read: a file in an earlier format is an error as a whole, in
+Exradius and in the check, and nothing converts it.
 
 ## Three limits to know first
 
@@ -46,8 +72,8 @@ Every Exradius run, and so every project, lives with three limits:
    home, `/work` and `/tmp`: whatever a run needs besides the project's own dependencies
    goes into the workstation Dockerfile.
 3. **The agent's network is an allowlist.** Setup reaches any public host; the agent
-   reaches its model, the project's repositories, its connections and the hosts the
-   config lists in `network.allow`. The skill lists the package registries setup used, so
+   reaches its model, the selected repositories, its connections and the hosts its
+   environment lists in `network.allow`. The skill lists the package registries setup used, so
    an agent can add a dependency, and the check shows which hosts were reached.
 
 ## Install
@@ -109,7 +135,8 @@ Exradius config" or "is our exradius.yaml still current?". The skill:
    an agent could not run, a refused host);
 3. runs the local check on the config as it is and the code as it is now, with the
    commands `notes` give: what fails is drift nobody has to argue about;
-4. edits the config as a small diff (additions and removals, comments and wording kept),
+4. edits the config as a small diff, in the environment each finding belongs to
+   (additions and removals, comments and wording kept),
    asks only what the code cannot answer, and reruns the check until it passes;
 5. records the commits the config now matches in `check/reviewed.json`, shows the diff
    and publishes with the developer's go-ahead: a change that references a new secret
@@ -127,10 +154,10 @@ skills/exradius-update/scripts/changes.sh --fetch ../exradius-myapp
 |---|---|---|
 | Named by the config | paths that setup, notes, a role or `check/start-app.sh` name and that are gone or changed | the command or sentence that names them |
 | Tool versions | version files, `packageManager` and `engines`, `go`, `requires-python`, lockfile formats, wrappers: old and new value | the workstation Dockerfile or image |
-| Package managers and workspaces | lockfiles and manifests added or deleted, workspace files | setup, `workstation.cache`, `network.allow`, notes |
+| Package managers and workspaces | lockfiles and manifests added or deleted, workspace files | the environment's `setup`, `cache` and `network.allow`, notes |
 | Registries | registry configuration files (never their content) | `network.allow`, secret names, the README |
-| Services and images | compose services added, removed or on another image, next to the config's own; devcontainer and Dockerfile changes | `services`, the Dockerfile's system packages, `env` |
-| Environment | names added to and removed from tracked env files (never values) | `env`, `${secret:...}` names, the README's keys |
+| Services and images | compose services added, removed or on another image, next to the config's own; devcontainer and Dockerfile changes | `services` and their selection, the Dockerfile's system packages, the environment's `env` |
+| Variables | names added to and removed from tracked env files (never values) | the environment's `env`, `${secret:...}` names, the README's keys |
 | CI | workflow files, with the `*-version` and `image` values that came and went | setup, the commands in notes, services |
 | Scripts and task runners | `package.json` scripts, Makefile, justfile, Procfile, entry scripts | setup, notes |
 | The team's guide and delivery | `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, the pull request template, hooks | notes, roles, a question to the developer |
@@ -151,27 +178,33 @@ scheduled job that only wants to know whether a config needs a look.
 or a plain request such as "add an agent that triages new issues" or "have the scout use
 the smaller model". For a new agent the skill:
 
-1. reads the agents and connections the project has, their roles in full, and `notes`;
+1. reads the agents and the environments the project has, their roles in full, and
+   `notes`;
 2. says when the request is not an agent: a rule for everyone belongs in `notes`, a
    refinement in an existing role, another model for the same work in `model`;
 3. asks in one round what only the developer knows (which tickets it takes, with
-   examples, and what it must never do; whether it changes code; the tools it needs) and
+   examples, and what it must never do; whether it changes code; whether it works on
+   the running code, on the source alone or with tools alone; the tools it needs) and
    proposes the rest;
 4. writes the block: a slug that names the job, a role in the order routing and the
    agent need (the tickets it takes, when its work is done, proof and delivery when it
-   changes code), and only the connections it uses, each secret as a key name;
+   changes code), and its `environment`: an existing one when it selects exactly what
+   the agent needs, else a new one with only the repositories, services, setup and
+   connections the work needs (none of them for an agent that works with tools alone),
+   each secret as a key name;
 5. makes the roles divide the tickets: Exradius routes a task that names no agent by
    reading every agent's name, role and tools, so the skill sorts real tickets by the
    first sentences alone and narrows a sentence where two agents could take the same;
-6. says what a role cannot hold: every agent of a project has the same repositories,
-   `push` setting, environment and network, and only connections and their tokens differ;
-7. validates the file (the Docker check only when a connection's launcher, the image or
-   a command is new) and publishes with the go-ahead: after the admin added a new key,
+6. says what a role cannot hold: what an agent can do follows from its environment (the
+   repositories with their `push` setting, the services, the variables, the network and
+   the connections with their tokens), and agents that share one share all of it;
+7. validates the file (the Docker check, for the environment concerned, only when a
+   connection's launcher, the image or a command is new) and publishes with the go-ahead: after the admin added a new key,
    and, when a project goes from one agent to two, after the admin confirmed that agent
    routing is set up, because tasks that name no agent are rejected without it.
 
-Changing a model, a role or a connection, and removing or renaming an agent, are the same
-skill.
+Changing a model, a role or an environment's connections, and removing or renaming an
+agent, are the same skill.
 
 ## Asking about a project
 
@@ -193,41 +226,46 @@ guess its name).
 skills/exradius-info/scripts/describe.sh --agent scout ../exradius-myapp
 ```
 
-It lists the agents (model, provider, git author, tools, how the role opens), the
-connections (how each runs, its keys and hosts, the agents that list it), the
-repositories, the workstation and its setup, the services, the variable names, the hosts
-the agent may reach, and every secret key with the places that reference it. It never
-prints a value.
+It lists the agents (model, provider, git author, environment, tools, how the role
+opens), the definitions (connections, repositories, workstations, services) with the
+environments that select each, every environment with what a run of it gets (code, image,
+memory, setup, caches, services, tools, variable names, hosts, the keys it needs), and
+every secret key with the places that reference it. `--agent` prints one agent, its role
+in full and its environment. It never prints a value.
 
 ## The local check on its own
 
 `skills/exradius-project/scripts/check.sh` runs without Claude:
 
 ```bash
-skills/exradius-project/scripts/check.sh --repo myapp=../myapp \
+skills/exradius-project/scripts/check.sh --environment developer --repo myapp=../myapp \
   --run 'cd myapp && npm test -- src/health.test.ts' \
   --run-file ../exradius-myapp/check/start-app.sh ../exradius-myapp
 ```
 
-Steps, in Verify's order:
+It checks one environment, with what that environment selects and nothing else;
+`--environment` can be left out when the file has only one. An environment without
+repositories, services or setup has those steps empty. Steps, in Verify's order:
 
 | step | what it does |
 |---|---|
-| Read config | parses `exradius.yaml` (or `.exradius/exradius.yaml`) with the same strict rules as Exradius, lists the required secret keys, warns about uncommitted or git-ignored files the server would not see |
+| Read config | parses `exradius.yaml` (or `.exradius/exradius.yaml`) with the same strict rules as Exradius, every environment of it, names the one being checked, lists the secret keys it requires, warns about uncommitted or git-ignored files the server would not see |
 | Build workstation / Build service *name* | `docker build` of each Dockerfile from its declared context with BuildKit, as Exradius builds in the cluster; `image:` entries are pulled when missing |
 | Check workstation image | glibc (no Alpine/musl), `bash`, `git`, and the tools found on PATH, as uid 1000 on a read-only root |
-| Check connections | each stdio connection an agent lists has its command (`npx`, `uvx`, a custom one) in the workstation image, as Verify's "List tools" needs |
+| Check connections | each stdio connection the environment selects has its command (`npx`, `uvx`, a custom one) in the workstation image, as Verify's "List tools" needs |
 | Start egress proxy | a Docker network without a route out, and a small proxy on it: the stand-in for Exradius's egress proxy, open during setup, limited to the agent's hosts afterwards (`--open-network` skips it) |
-| Prepare /work | Docker volumes for `/work`, the home and `/tmp` (a Linux filesystem, as a run's disk), and in `/work` a fresh clone of each local checkout (`--repo NAME=PATH`, `--repos-dir DIR`, or the config's own repository for `.exradius/`), else a clone from the URL; `--live` mounts the checkouts as they are |
+| Prepare /work | Docker volumes for `/work`, the home and `/tmp` (a Linux filesystem, as a run's disk), and in `/work` a fresh clone of each selected repository's local checkout (`--repo NAME=PATH`, `--repos-dir DIR`, or the config's own repository for `.exradius/`), else a clone from the URL; `--live` mounts the checkouts as they are |
 | Start service *name* | in the run's network namespace, as a sidecar of the run's pod: a holder container owns it, with every service name as `127.0.0.1` in its `/etc/hosts`, and each service joins it (`--network container:`), with the operator's capabilities, its `command` and `memory`, and its `ready` check (`command`, `tcp` against the pod's own address, image HEALTHCHECK, or running), 120 s from its start |
-| Setup: *command* | `/bin/sh -c` in the workstation with `--user 1000:1000 --read-only --cap-drop ALL --security-opt no-new-privileges`, generated `/etc/passwd`/`/etc/group` (`runner`, home `/home/runner`), `/work`, home and `/tmp` writable, `HOME=/home/runner`, the project `env` with one throwaway value per `${secret:NAME}`, the proxy variables Exradius sets (`HTTPS_PROXY`, `YARN_HTTPS_PROXY`, `JAVA_TOOL_OPTIONS`, ...), in the same network namespace (services on `localhost` by name); `resources.memory` as `--memory` and `--memory-swap`; each `workstation.cache` folder mounted from `~/.cache/exradius-check/<slug>/`; the step's peak memory is printed |
-| Agent phase: *command* | each `--run` command and `--run-file` script, after setup, in the same workstation conditions, with the network limited to `network.allow`, the connections' hosts and `--allow` hosts: the project's test and lint commands and the start of the application, as an agent would run them. All of them run, also after one failed |
-| Memory, Disk | the highest peak of any step against `resources.memory`, and what the run left on its disk |
+| Setup: *command* | `/bin/sh -c` in the workstation with `--user 1000:1000 --read-only --cap-drop ALL --security-opt no-new-privileges`, generated `/etc/passwd`/`/etc/group` (`runner`, home `/home/runner`), `/work`, home and `/tmp` writable, `HOME=/home/runner`, the environment's `env` with one throwaway value per `${secret:NAME}`, the proxy variables Exradius sets (`HTTPS_PROXY`, `YARN_HTTPS_PROXY`, `JAVA_TOOL_OPTIONS`, ...), in the same network namespace (services on `localhost` by name); `environments.<name>.resources.memory` as `--memory` and `--memory-swap`; each `environments.<name>.cache` folder mounted from `~/.cache/exradius-check/<slug>/environments/<name>/`; the step's peak memory is printed |
+| Agent phase: *command* | each `--run` command and `--run-file` script, after setup, in the same workstation conditions, with the network limited to the environment's `network.allow`, its connections' hosts and `--allow` hosts: the project's test and lint commands and the start of the application, as an agent would run them. All of them run, also after one failed |
+| Memory, Disk | the highest peak of any step against `environments.<name>.resources.memory`, and what the run left on its disk |
 | Network | from the proxy's records: `reached in setup`, `reached in setup only` (what the agent cannot reach), `refused in the agent phase`, repository hosts something other than git may have used, and private addresses the admin's install must allow |
 | Clean up | removes the containers, the network and the volumes (`--keep` keeps the volumes), also when the check is interrupted; built images and the cache folders stay |
 
 Exit status 0 when every step passed, 1 with each failing step and its output
-otherwise, 2 for usage errors. `--validate` only reads the file (no Docker),
+otherwise, 2 for usage errors. `--validate` only reads the file (no Docker) and prints a
+line per environment: its agents, what it selects, the keys it requires and the hosts
+its agents may reach,
 `--platform linux/amd64` (or `arm64`) checks the cluster's architecture when it differs
 from the machine's, `--allow HOST` and `--allow-private HOST` stand for what the admin's
 install allows (`egress.allow`, `egress.allowPrivate`), `--cache-dir DIR` keeps the cache
@@ -243,11 +281,15 @@ in Exradius covers those; neither runs the tests, which is what `--run` is for.
 The skill's references are the developer documentation for Exradius projects:
 
 - [`references/schema.md`](skills/exradius-project/references/schema.md): every key of
-  `exradius.yaml` version 1, its default, and the rules;
+  `exradius.yaml` version 2, its default, and the rules;
+- [`references/environments.md`](skills/exradius-project/references/environments.md):
+  definitions, environments and agents: what selecting means, an environment for the
+  source alone, for tools alone, and an empty one;
 - [`references/run-conditions.md`](skills/exradius-project/references/run-conditions.md):
   what a workstation image must survive;
 - [`references/network.md`](skills/exradius-project/references/network.md): what a run
-  reaches in each phase, how to write `network.allow`, private registries, the proxy;
+  reaches in each phase, how to write an environment's `network.allow`, private
+  registries, the proxy;
 - [`references/stacks.md`](skills/exradius-project/references/stacks.md): per language
   and service, the image and tool choices that worked;
 - [`references/running-the-app.md`](skills/exradius-project/references/running-the-app.md):
@@ -266,6 +308,7 @@ The skill's references are the developer documentation for Exradius projects:
 
 | skill (plugin) | writes `exradius.yaml` |
 |---|---|
+| 0.9.0 | version 2; agent-selected environments, scoped resources and MCP connections |
 | 0.8.0 | version 1; `exradius-agent` and `exradius-info` |
 | 0.7.0 | version 1; roles that ask for proof from the running application, and a browser for projects with pages |
 | 0.6.0 | version 1; `exradius-update` and `check/reviewed.json`, the commits a config was checked against |
@@ -275,7 +318,31 @@ The skill's references are the developer documentation for Exradius projects:
 | 0.2.0 | version 1, with `resources`, service `memory` and `command`, `workstation.cache` |
 | 0.1.0 | version 1 |
 
-A change of the file's schema in Exradius is followed by a release of this plugin.
+The current plugin reads and writes only version 2. The rows below 0.9.0 and the notes
+below its own describe earlier releases as they were: their root-level `workstation`,
+`resources`, `env` and `network` keys and an agent's `connections` list no longer exist.
+
+### 0.9.0
+
+For Exradius's config version 2, the only one it reads now.
+
+- **Environments.** `repositories`, `workstations`, `services` and `connections` are
+  definitions; an environment selects from them and holds `setup`, `cache`, `env`,
+  `resources` and `network`; every agent names one environment. Root-level `workstation`,
+  `resources`, `env` and `network` and an agent's `connections` are gone, with no
+  conversion: the skills write version 2 and refuse anything else.
+- **Not every agent works on a running application.** The setup skill starts from the
+  agents' work: an environment for the source alone has no setup and no services, one
+  for tools alone has no repositories, and an empty one is valid. Starting the
+  application, and proof from it, are asked only of the environments that run it.
+- **The check** validates every environment with `--validate` and runs one with
+  `--environment NAME`, with only what it selects; its cache folders are per
+  environment (`~/.cache/exradius-check/<slug>/environments/<name>`).
+- **`describe.sh`** prints the definitions with the environments that select them and
+  each environment with what a run of it gets; `changes.sh` reads setup and `env` from
+  the environments that select a repository.
+- **`exradius-agent`** gives a new agent an existing environment or one of its own, and
+  no longer says that all agents of a project share repositories, services and network.
 
 ### 0.8.0
 
@@ -454,7 +521,7 @@ them means what it meant before):
 ../.claude-plugin/marketplace.json the repository root as a marketplace (name: exradius)
 skills/exradius-project/
   SKILL.md                        the flow
-  references/                     schema, run conditions, network, stacks, running the app,
+  references/                     schema, environments, run conditions, network, stacks, running the app,
                                   pitfalls, Verify failures, examples, admin README
   scripts/check.sh                the local check (wraps exradius_check.py)
   scripts/exradius_check.py       standard-library Python: YAML reader, validator, Docker steps,

@@ -218,7 +218,9 @@ export function SendTaskDialog({ initialProject, initialAgent, onClose }: { init
             </Field>
           </div>
           {health && health.health !== "ok" && (
-            <p className="-mt-2 flex items-start gap-1 text-xs text-warn"><Icon name="alert" size={13} className="mt-0.5 shrink-0" />Not runnable: {health.detail ?? health.label}. The worker will reject the task.</p>
+            <p className="-mt-2 flex items-start gap-1 text-xs text-warn"><Icon name="alert" size={13} className="mt-0.5 shrink-0" />
+              {`Project configuration needs attention: ${health.detail ?? health.label}. The worker checks the selected agent's environment before accepting the task.`}
+            </p>
           )}
           <Field label="Task id" htmlFor="task-id">
             <Input id="task-id" mono required autoFocus value={taskId} onChange={(e) => setTaskId(e.target.value)} placeholder="BANK-204" spellCheck={false} />

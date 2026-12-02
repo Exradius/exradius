@@ -16,7 +16,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from exradius.network import allowed_hosts
 from exradius.resolve import exported_secrets
-from exradius.schemas.project_config import SECRET_REF, ProjectConfig
+from exradius.schemas.project_config import SECRET_REF, ExecutionPlan, ProjectConfig
 
 HEADING = "# Your environment"
 NOT_AVAILABLE = "Not available: a Docker daemon, Kubernetes, sudo, installing packages."
@@ -135,16 +135,20 @@ def build_environment_text(
     return "\n\n".join(parts)
 
 
-def workstation_label(config: ProjectConfig, default_image: str) -> str:
+def workstation_label(config: ProjectConfig | ExecutionPlan, default_image: str) -> str:
     """The workstation as the panel shows it: its image name or ``built from <dockerfile>``."""
     station = config.workstation
     return f"built from {station.dockerfile}" if station.dockerfile else (station.image or default_image)
 
 
-def config_environment_text(config: ProjectConfig, default_image: str, *, agent: str | None = None,
+def config_environment_text(config: ProjectConfig | ExecutionPlan, default_image: str, *, agent: str | None = None,
                             install_allow: list[str] = ()) -> str:
     """The section for a config, as the run of ``agent`` gets it; ``install_allow`` is the
     install's ``egress.allow``."""
+    if isinstance(config, ProjectConfig):
+        if agent is None:
+            raise ValueError("select an agent or an environment execution plan")
+        config = config.for_agent(agent)
     exported = set(exported_secrets(config))
     station = config.workstation
     return build_environment_text(

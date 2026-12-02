@@ -15,6 +15,22 @@ const wrap = (ui: ReactNode) => render(<TooltipPrimitive.Provider>{ui}</TooltipP
 const section = (title: string) => screen.getByRole("heading", { name: new RegExp(`^${title}`) }).closest(".rounded-lg") as HTMLElement;
 
 describe("config view", () => {
+  it("shows environment resources and resolves agent connections from the environment", () => {
+    wrap(<ConfigView project={{ ...HAPPY, config: {
+      version: 2,
+      environments: {
+        analytics: { connections: ["reporting"], repositories: [], services: [], setup: [] },
+      },
+      connections: { reporting: { url: "https://reports.example.com/mcp" } },
+      agents: { analyst: { environment: "analytics", role: "Analyze reports." } },
+    } }} />);
+    expect(section("Environments")).toHaveTextContent("analytics");
+    expect(section("Environments")).toHaveTextContent("reporting");
+    expect(section("Agents")).toHaveTextContent("Environmentanalytics");
+    expect(section("Agents")).toHaveTextContent("Connectionsreporting");
+    expect(screen.queryByRole("heading", { name: /^Workstation$/ })).toBeNull();
+  });
+
   it("renders every section of a clean snapshot read-only", async () => {
     const onReread = vi.fn();
     wrap(<ConfigView project={HAPPY} catalog={CATALOG} onReread={onReread} />);
@@ -29,8 +45,8 @@ describe("config view", () => {
     expect(within(repos).getByText("remote default")).toBeInTheDocument();
     expect(within(repos).getByText("$GITHUB_TOKEN")).toBeInTheDocument();
 
-    const ws = section("Workstation");
-    expect(ws).toHaveTextContent("built from docker/workstation.Dockerfile with context docker/");
+    const ws = section("Environments");
+    expect(ws).toHaveTextContent("built from docker/workstation.Dockerfile");
     expect(within(ws).getByText("cp -r /opt/m2 ~/.m2")).toBeInTheDocument();
 
     const services = section("Services");
@@ -39,7 +55,7 @@ describe("config view", () => {
     expect(within(services).getByText("pg_isready -U app")).toBeInTheDocument();
     expect(services).toHaveTextContent("POSTGRES_PASSWORD=$DB_PASSWORD");
 
-    expect(section("Environment")).toHaveTextContent("DATABASE_URL=postgres://app:$DB_PASSWORD@postgres:5432/app");
+    expect(section("Environments")).toHaveTextContent("DATABASE_URL=postgres://app:$DB_PASSWORD@postgres:5432/app");
 
     const conns = section("Connections");
     expect(within(conns).getByText("GitHub")).toBeInTheDocument();
@@ -103,15 +119,14 @@ describe("config view", () => {
       ...HAPPY,
       config: {
         ...config,
-        resources: { memory: "6g" },
-        workstation: { ...config.workstation, cache: ["~/.local/share/pnpm/store", "~/.cache/uv"] },
+        environments: { development: { ...config.environments?.development, resources: { memory: "6g" }, cache: ["~/.local/share/pnpm/store", "~/.cache/uv"] } },
         services: { minio: { image: "minio/minio", command: ["server", "/data"], memory: "512m" } },
       },
     };
     wrap(<ConfigView project={project} catalog={CATALOG} />);
-    const ws = section("Workstation");
+    const ws = section("Environments");
     expect(within(ws).getByText("6g")).toBeInTheDocument();
-    expect(within(ws).getByText("~/.cache/uv")).toBeInTheDocument();
+    expect(within(ws).getByText(/~\/.cache\/uv/)).toBeInTheDocument();
     expect(ws).not.toHaveTextContent("on disk");
     const services = section("Services");
     expect(within(services).getByText("server /data")).toBeInTheDocument();
@@ -158,7 +173,7 @@ describe("config view", () => {
 
   it("says when nothing is declared", () => {
     wrap(<ConfigView project={HAPPY} catalog={CATALOG} />);
-    const ws = section("Workstation");
-    expect(within(ws).getByText("not declared")).toBeInTheDocument();
+    const ws = section("Environments");
+    expect(within(ws).getAllByText("not declared")).toHaveLength(2);
   });
 });

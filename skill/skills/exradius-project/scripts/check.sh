@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Local check of an Exradius project config, the way the admin panel's Verify runs it:
-# validate exradius.yaml (and print the hosts the agent phase may reach), build the images,
-# check the workstation image and the commands of the agents' stdio connections, start the
+# validate exradius.yaml (every environment; --validate stops there), then for the one
+# environment named with --environment (the only one when the file has one): build the images,
+# check the workstation image and the commands of its stdio connections, start the
 # egress proxy and the services, run the setup commands in the workstation under the run's
 # conditions (uid 1000 named runner with home /home/runner, read-only root filesystem, no
-# capabilities, no-new-privileges, resources.memory as the memory limit, /work, the home,
-# /tmp and the state directory on Docker volumes, workstation.cache mounted from
-# ~/.cache/exradius-check/<slug>/), then each --run command and --run-file script the same way
+# capabilities, no-new-privileges, the environment's resources.memory as the memory limit,
+# /work, the home, /tmp and the state directory on Docker volumes, its cache folders mounted
+# from ~/.cache/exradius-check/<slug>/environments/<name>/), then each --run command and --run-file script the same way
 # in the agent phase, report each step's peak memory, the disk the run used and the hosts the
 # proxy allowed and refused, and clean up everything but the cache (--keep keeps the volumes).
 # The full log goes to ~/.cache/exradius-check/logs/ unless --log names a file.

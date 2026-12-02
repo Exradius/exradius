@@ -58,7 +58,7 @@ def box(settings: Settings) -> SecretBox:
 
 
 BASE_CONFIG = """\
-version: 1
+version: 2
 project:
   slug: billing-platform
   name: Billing
@@ -70,10 +70,17 @@ agents:
   bug-fixer:
     name: Bug fixer
     role: You fix bugs.
-    identity: {name: Bug Fixer Bot, email: bug-fixer@agents.example}
-    connections: [docs]
+    identity:
+      name: Bug Fixer Bot
+      email: bug-fixer@agents.example
+    environment: bug-fixer
   scout:
     role: You investigate.
+    environment: bug-fixer
+environments:
+  bug-fixer:
+    connections:
+    - docs
 """
 """The config of the ``configured`` project; tests that need more write their own."""
 

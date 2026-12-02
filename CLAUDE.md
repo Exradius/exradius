@@ -18,7 +18,9 @@ loop) and `kubernetes-plan.md` (the phases: 1 runs, 2 image builds, 3 services, 
 caches and Verify parity with v0.1.0; 4 to 6 egress, isolation, clouds), `config-repo.md` (the current project
 model), `environment-and-services.md`,
 `runtime-bundles.md`, `providers.md`, `agent-identity.md`, `onboarding.md` (panel),
-`integration-api.md` (hook, directory, bridge files, bridge status), `agent-routing.md`. These are
+`integration-api.md` (hook, directory, bridge files, bridge status), `agent-routing.md`,
+`connection-sidecars.md` (proposed, not built: a catalog connection that runs in its own
+container of the run's pod). These are
 internal design notes: Exradius ships no user documentation, and the panel shows state, not help.
 The README's "Configuring a project and an agent" section predates the config-repo model
 (there are no `/api/agents`, `/api/projects/{id}/repositories` or `/api/secrets` routes any more).

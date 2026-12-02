@@ -14,6 +14,7 @@ import pytest
 from sqlalchemy import delete, select
 
 from exradius.crypto import hash_token
+from exradius.schemas.project_config import ProjectConfig
 from exradius.models import (
     Project,
     ProjectVerification,
@@ -29,6 +30,7 @@ from exradius.project_state import read_config, store_values
 from exradius.resolve import StoreError
 from exradius.secret_backends import SecretBackends, StoreUnreachable, kinds
 from exradius.secret_backends.kinds import PATH_RULE, VaultSettings
+from tests.config_factory import compose_config
 from tests.conftest import BASE_CONFIG, add_project, commit_config, make_config_repo
 from tests.test_api import API_CONFIG, admin, client, control, make_run, setup_configuration, sync_db  # noqa: F401
 from tests.test_egress import EGRESS, provider, reviews  # noqa: F401 - fixtures
@@ -36,7 +38,7 @@ from tests.test_run_manager import cluster, execute, manager, published, results
 from tests.test_verification import get, new_verification, verifier, verify  # noqa: F401
 
 NOT_ALLOWED = "secret store billing is not allowed for this project"
-SECRET_CONFIG = BASE_CONFIG + "secret_store: billing\nenv:\n  DB: ${secret:DB_PASSWORD}\n"
+SECRET_CONFIG = compose_config(BASE_CONFIG, "secret_store: billing\nenv:\n  DB: ${secret:DB_PASSWORD}\n")
 VAULT_LABEL_409 = "store {name} reads its values from HashiCorp Vault; set and delete them there"
 
 
@@ -160,11 +162,10 @@ async def test_a_store_the_project_may_not_use_fails_verify(verifier, sessions, 
     await verify(verifier, vid)
 
     verification = await get(sessions, vid)
-    assert verification.state == "failed" and verification.error == f"Read config: {NOT_ALLOWED}"
-    [step] = verification.steps
-    assert step["log"].splitlines()[0] == NOT_ALLOWED
-    # The project learns nothing about the store's keys: all of its own count as missing.
-    assert step["log"].splitlines()[-1] == "missing keys: DB_PASSWORD (store billing, which does not allow this project)"
+    assert verification.state == "failed" and verification.error == f"Resolve environment bug-fixer: StoreError: {NOT_ALLOWED}"
+    assert verification.steps[0]["state"] == "passed"
+    step = verification.steps[1]
+    assert step["state"] == "failed" and NOT_ALLOWED in step["log"]
     assert cluster.created == []
 
 
@@ -182,7 +183,8 @@ def test_a_store_the_project_may_not_use_is_refused_by_the_run_spec(client, admi
 def test_a_store_the_project_may_not_use_is_refused_by_the_verify_spec(client, admin, sync_db, tmp_path):
     cfg = setup_configuration(admin, tmp_path)
     verification = ProjectVerification(project_id=uuid.UUID(cfg["project"]["id"]), state="running", steps=[],
-                                       token_hash=hash_token("vtok"))
+                                       token_hash=hash_token("vtok"),
+                                       config=ProjectConfig.model_validate(cfg["project"]["config"]).for_agent("bug-fixer").model_dump(mode="json"))
     sync_db.add(verification)
     sync_db.commit()
     path, auth = f"/internal/verifications/{verification.id}/spec", {"Authorization": "Bearer vtok"}
@@ -200,7 +202,7 @@ def test_a_store_the_project_may_not_use_is_refused_by_a_task_runs_egress_policy
     sync_db.add(Task(id="JIRA-1", project_id=uuid.UUID(project["id"]), agent="bug-fixer", instructions="Fix it.",
                      state="running"))
     run = Run(id=uuid.uuid4(), task_id="JIRA-1", state="running", token_hash=hash_token("tok"),
-              config=project["config"], config_commit=project["commit"],
+              config=ProjectConfig.model_validate(project["config"]).for_agent("bug-fixer").model_dump(mode="json"), config_commit=project["commit"],
               provider_id=sync_db.query(Provider).one().id)
     sync_db.add(run)
     sync_db.commit()
@@ -216,7 +218,9 @@ def test_a_store_the_project_may_not_use_is_refused_by_a_task_runs_egress_policy
 def test_a_store_the_project_may_not_use_is_refused_by_a_verify_runs_egress_policy(client, admin, sync_db, tmp_path,
                                                                                    reviews):
     cfg = setup_configuration(admin, tmp_path)
-    verification = ProjectVerification(project_id=uuid.UUID(cfg["project"]["id"]), state="running", steps=[])
+    verification = ProjectVerification(id=uuid.uuid4(), project_id=uuid.UUID(cfg["project"]["id"]), state="running", steps=[],
+                                       config=ProjectConfig.model_validate(cfg["project"]["config"]).for_agent("bug-fixer").model_dump(mode="json"))
+    verification.run_object = f"verify-{verification.id}"
     sync_db.add(verification)
     sync_db.commit()
     path = f"/internal/egress/runs/verify-{verification.id}"

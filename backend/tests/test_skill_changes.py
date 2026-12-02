@@ -19,30 +19,40 @@ SKILLS = Path(__file__).resolve().parents[2] / "skill" / "skills"
 SCRIPT = SKILLS / "exradius-update" / "scripts" / "exradius_changes.py"
 
 CONFIG = """\
-version: 1
+version: 2
 project:
   slug: app
 repositories:
   - name: app
     url: https://github.com/acme/app.git
     branch: main
-workstation:
-  image: node:20
-  setup:
-    - cd app && pnpm install --frozen-lockfile
-    - cd app && ./scripts/prepare-db.sh && cp config/database.yml.sample config/database.yml
 services:
   db:
     image: postgres:16
     ports: [5432]
-env:
-  DATABASE_URL: postgres://db/app
 notes: |
   From /work/app: `pnpm test src/a.test.js`. The seed is in db/seeds.rb.
 agents:
   developer:
     name: Developer
     role: You take tickets that ask for a change to the code.
+    environment: developer
+workstations:
+  default:
+    image: node:20
+environments:
+  developer:
+    env:
+      DATABASE_URL: postgres://db/app
+    setup:
+    - cd app && pnpm install --frozen-lockfile
+    - cd app && ./scripts/prepare-db.sh && cp config/database.yml.sample config/database.yml
+    workstation: default
+    repositories:
+    - app
+    services:
+    - db
+    connections: []
 """
 
 
@@ -142,8 +152,8 @@ def test_estimates_the_baseline_from_the_configs_last_commit(changes, capsys, pr
 def test_lists_what_the_config_depends_on(changes, capsys, project):
     _code, out = report(changes, capsys, str(project.config))
     for line in (
-        "scripts/prepare-db.sh is gone (setup[1])",
-        "config/database.yml.sample changed, +1 -0 (setup[1])",
+        "scripts/prepare-db.sh is gone (environments.developer.setup[1])",
+        "config/database.yml.sample changed, +1 -0 (environments.developer.setup[1])",
         ".nvmrc: 20 -> 22",
         'package.json: packageManager: "pnpm@9.1.0" -> "pnpm@10.2.0"',
         "worker/go.mod added: a module or workspace is new",
@@ -164,6 +174,22 @@ def test_lists_what_the_config_depends_on(changes, capsys, project):
         assert line in out, line
     # Application code is not a finding, and an unchanged file the notes name is not one either.
     assert "src/a.js" not in out and "db/seeds.rb" not in out
+
+
+def test_compares_with_the_environments_that_select_the_repository(changes, capsys, project):
+    """Another environment's services and variables are not what this code runs with."""
+    text = CONFIG.replace("    services:\n    - db\n", "").replace("    env:\n      DATABASE_URL: postgres://db/app\n", "")
+    text += "  reports:\n    services: [db]\n    env:\n      DATABASE_URL: postgres://db/app\n"
+    assert "services:\n    - db" not in text and text.count("DATABASE_URL") == 1
+    commit(project.config, {"exradius.yaml": text}, "2026-10-03T10:00:00+00:00")
+    _code, out = report(changes, capsys, "--since", "app=%s" % project.first, str(project.config))
+    assert ("db: postgres:16 -> postgres:17; the config's db is postgres:16, which no environment with this "
+            "repository selects") in out
+    assert "already in its environments' env" not in out
+    commit(project.config, {"exradius.yaml": CONFIG.replace("DATABASE_URL", "MEILI_MASTER_KEY")},
+           "2026-10-04T10:00:00+00:00")
+    _code, out = report(changes, capsys, "--since", "app=%s" % project.first, str(project.config))
+    assert "MEILI_MASTER_KEY (already in its environments' env)" in out
 
 
 def test_never_prints_a_value(changes, capsys, project):

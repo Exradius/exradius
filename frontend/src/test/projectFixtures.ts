@@ -3,14 +3,22 @@ import type { Project, ProjectConfig } from "@/lib/types";
 // Snapshots shaped as docs/config-repo.md §3 and §11 describe them.
 
 export const BANK_CONFIG: ProjectConfig = {
-  version: 1,
+  version: 2,
   project: { slug: "bank", name: "Bank of Anthos", description: "Sample retail bank, Java and Python services." },
   secret_store: "bank-platform",
   repositories: [
     { name: "bank-of-anthos", url: "https://github.com/acme/bank-of-anthos.git", branch: "main", credential: "$GITHUB_TOKEN", push: true },
     { name: "docs", url: "https://github.com/acme/bank-docs.git", branch: null, credential: null, push: false },
   ],
-  workstation: { dockerfile: "docker/workstation.Dockerfile", context: "docker/", setup: ["cp -r /opt/m2 ~/.m2"] },
+  workstations: { development: { dockerfile: "docker/workstation.Dockerfile", context: "docker/" } },
+  environments: {
+    development: {
+      workstation: "development", repositories: ["bank-of-anthos", "docs"], services: ["postgres"],
+      setup: ["cp -r /opt/m2 ~/.m2"], connections: ["github"],
+      env: { DATABASE_URL: "postgres://app:$DB_PASSWORD@postgres:5432/app" },
+    },
+    research: {},
+  },
   services: {
     postgres: {
       image: "postgres:16",
@@ -19,7 +27,6 @@ export const BANK_CONFIG: ProjectConfig = {
       ready: { command: ["pg_isready", "-U", "app"] },
     },
   },
-  env: { DATABASE_URL: "postgres://app:$DB_PASSWORD@postgres:5432/app" },
   notes: "Python services: uv run pytest in the service directory.",
   connections: {
     github: { catalog: "github", config: { token: "$GITHUB_TOKEN" } },
@@ -29,9 +36,9 @@ export const BANK_CONFIG: ProjectConfig = {
   agents: {
     developer: {
       name: "Developer", role: "You are a software developer on this team.", model: "claude-sonnet-5-5", provider: "main",
-      identity: { name: "Developer", email: "dev-bot@acme.com" }, connections: ["github"],
+      identity: { name: "Developer", email: "dev-bot@acme.com" }, environment: "development",
     },
-    scout: { role: "You investigate and report. You never change code." },
+    scout: { environment: "research", role: "You investigate and report. You never change code." },
   },
 };
 
@@ -48,7 +55,7 @@ export const HAPPY: Project = {
   required_keys: REQUIRED.map((name) => ({ name, present: true })),
   missing_keys: [], agents: ["developer", "scout"],
   config: BANK_CONFIG,
-  raw: "version: 1\nproject:\n  slug: bank\n",
+  raw: "version: 2\nproject:\n  slug: bank\n",
   created_at: "2026-11-07T10:00:00Z",
 };
 

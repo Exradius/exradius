@@ -2,9 +2,19 @@
 
 Four real projects that run on Exradius, with the choices that made their files look the
 way they do. The first three failed Verify once before they passed; Plane, set up by this
-skill, passed first time. The files are brought up to this skill release: each declares
-`resources.memory`, a `workstation.cache` and a `network.allow`, the roles say which
-tickets an agent takes, and `model` is left to the install's default. The agents'
+skill, passed first time. The files are brought up to this skill release (`version: 2`): the repositories, the
+workstation, the services and the connections are defined once, each agent names an
+environment that selects from them, and each environment declares its own setup,
+`cache`, `resources.memory` and `network.allow`. The roles say which tickets an agent
+takes, and `model` is left to the install's default.
+
+All four are application projects, and in all four the `scout` answers questions about
+the code's behaviour by running it, so its environment selects the same repositories,
+workstation, services and setup as the developer's and differs only in its connections
+(none). That is a choice, not a rule: a scout or a reviewer that only reads the source
+selects the repositories and nothing else, and an agent that works with MCP tools alone
+selects only its connections (environments.md has both shapes). Two environments never
+share a cache, so the scout's first run downloads its own. The agents'
 identity email is replaced by `dev-bot@example.com`. They were written before this
 release asked `notes` to say how the application is started; for that part see
 running-the-app.md, whose two `notes` excerpts come from later projects. The developer
@@ -29,55 +39,37 @@ Config repository: https://github.com/musabeytekin/exradius-bank (private). Proj
 `exradius.yaml`:
 
 ```yaml
-version: 1
-
+version: 2
 project:
   slug: bank
   name: Bank of Anthos
-  description: Sample retail bank. Java (Spring Boot) ledger services, Python (Flask) account services, two Postgres databases.
-
+  description: Sample retail bank. Java (Spring Boot) ledger services, Python (Flask) account services,
+    two Postgres databases.
 secret_store: bank-platform
-
-resources:
-  memory: 4g
-
 repositories:
   - name: bank-of-anthos
     url: https://github.com/musabeytekin/bank-of-anthos.git
     branch: main
-    credential: "${secret:GITHUB_TOKEN}"
+    credential: ${secret:GITHUB_TOKEN}
     push: true
-
-workstation:
-  dockerfile: docker/workstation.Dockerfile
-  setup:
-    - test -e ~/.m2/repository/.seeded || (cp -r /opt/m2/. ~/.m2/repository/ && touch ~/.m2/repository/.seeded)
-  cache:
-    - ~/.m2/repository
-    - ~/.cache/uv
-
 services:
   postgres:
     image: postgres:16
     env:
       POSTGRES_USER: app
       POSTGRES_DB: app
-      POSTGRES_PASSWORD: "${secret:DB_PASSWORD}"
-    ports: [5432]
+      POSTGRES_PASSWORD: ${secret:DB_PASSWORD}
+    ports:
+      - 5432
     ready:
-      command: [pg_isready, -h, 127.0.0.1, -U, app, -d, app]
-
-env:
-  DATABASE_URL: "postgres://app:${secret:DB_PASSWORD}@postgres:5432/app"
-  UV_LINK_MODE: copy
-
-network:
-  allow:
-    - repo.maven.apache.org
-    - maven-central.storage-download.googleapis.com
-    - pypi.org
-    - files.pythonhosted.org
-
+      command:
+        - pg_isready
+        - -h
+        - 127.0.0.1
+        - -U
+        - app
+        - -d
+        - app
 notes: |
   Java services live under src/ledger and src/ledgermonolith; run their tests with
   `mvn test` inside the service directory (dependencies are in ~/.m2/repository, kept
@@ -86,20 +78,17 @@ notes: |
   `uv run pytest tests` inside the service directory.
   The postgres service is empty; the schemas are in src/accounts/accounts-db/initdb
   and src/ledger/ledger-db/initdb.
-
 connections:
   github:
     catalog: github
     config:
-      token: "${secret:GITHUB_TOKEN}"
-
+      token: ${secret:GITHUB_TOKEN}
 agents:
   developer:
     name: Developer
     identity:
       name: Developer
       email: dev-bot@example.com
-    connections: [github]
     role: |
       You take tickets that ask for a change to the code: bug fixes, features,
       refactors, dependency updates. You implement the change following the conventions
@@ -118,6 +107,7 @@ agents:
       seen what you did not see.
       After pushing, open a pull request against the repository's main branch with the
       GitHub tool and link it in your result. Do not leave this to the reviewer.
+    environment: developer
   scout:
     name: Scout
     role: |
@@ -125,6 +115,58 @@ agents:
       something is, why something happens, what a change would affect. You investigate and
       report findings with file paths and evidence. You never change code, push or open
       pull requests.
+    environment: scout
+workstations:
+  development:
+    dockerfile: docker/workstation.Dockerfile
+environments:
+  developer:
+    env:
+      DATABASE_URL: postgres://app:${secret:DB_PASSWORD}@postgres:5432/app
+      UV_LINK_MODE: copy
+    resources:
+      memory: 4g
+    network:
+      allow:
+        - repo.maven.apache.org
+        - maven-central.storage-download.googleapis.com
+        - pypi.org
+        - files.pythonhosted.org
+    setup:
+      - test -e ~/.m2/repository/.seeded || (cp -r /opt/m2/. ~/.m2/repository/ && touch ~/.m2/repository/.seeded)
+    cache:
+      - ~/.m2/repository
+      - ~/.cache/uv
+    workstation: development
+    repositories:
+      - bank-of-anthos
+    services:
+      - postgres
+    connections:
+      - github
+  scout:
+    env:
+      DATABASE_URL: postgres://app:${secret:DB_PASSWORD}@postgres:5432/app
+      UV_LINK_MODE: copy
+    resources:
+      memory: 4g
+    network:
+      allow:
+        - repo.maven.apache.org
+        - maven-central.storage-download.googleapis.com
+        - pypi.org
+        - files.pythonhosted.org
+    setup:
+      - test -e ~/.m2/repository/.seeded || (cp -r /opt/m2/. ~/.m2/repository/ && touch ~/.m2/repository/.seeded)
+    cache:
+      - ~/.m2/repository
+      - ~/.cache/uv
+    workstation: development
+    repositories:
+      - bank-of-anthos
+    services:
+      - postgres
+    connections: []
 ```
 
 `docker/workstation.Dockerfile`:
@@ -157,7 +199,7 @@ RUN ln -s "$(ls -d /opt/uv/python/cpython-3.14*/bin)/python3.14" /usr/local/bin/
 
 Choices:
 
-- `workstation.dockerfile`: the stock `maven` image has the JDK and Maven but no Python, no uv and no pre-fetched dependencies, so a Dockerfile is needed.
+- `workstations.development.dockerfile`: the stock `maven` image has the JDK and Maven but no Python, no uv and no pre-fetched dependencies, so a Dockerfile is needed.
 - `FROM maven:3.9-eclipse-temurin-21`: JDK 21 and Maven 3.9 are what the services' `pom.xml` files build with; the image is Ubuntu-based (glibc).
 - `apt-get install git bash curl ca-certificates`: git and bash are run requirements; the maven image does not guarantee git.
 - `COPY --from=ghcr.io/astral-sh/uv:...`: uv from its official image, no install script; the Python services are uv projects. (uv 0.9.7 is enough for these lockfiles; Saleor needed a newer one.)
@@ -169,12 +211,12 @@ Choices:
 - `resources.memory: 4g`: a Maven build of one service plus the Python tests stay well under it; Exradius places the run where 4 GiB are free and enforces it as the limit.
 - `UV_LINK_MODE: copy`: uv cannot hard-link from the cache folder into a `.venv` in `/work` (separate mounts) and copies anyway; this only silences its warning.
 - `services.postgres` with `pg_isready -h 127.0.0.1`: a TCP check, so readiness is not reported during the image's init-time socket-only server.
-- `env.DATABASE_URL` uses the same `${secret:DB_PASSWORD}` as the service: one store key, consistent on both sides.
+- `DATABASE_URL` in each environment's `env` uses the same `${secret:DB_PASSWORD}` as the service: one store key, consistent on both sides.
 - `credential` + `push: true` on the repository and the `github` catalog connection share `GITHUB_TOKEN`: one token to clone, push and open pull requests.
 - `network.allow`: Maven Central and PyPI, so an agent can add a dependency and Maven can resolve the plugins a test run fetches on first use. The Google mirror is there because this build tries it before Maven Central: the first tasks had 215 refused requests to it on the task page's Network tab, each a slow failure before the fallback.
 - `notes`: where tests live and how to run them, which a new engineer would be told on day one; the schemas' location because the database starts empty.
 - The developer's `role` opens with the tickets it takes, because Exradius reads roles to pick an agent when a task names none; then when the work is done (the tests ran, or the result says why not) and how it is delivered (a pull request, opened by the agent).
-- Two agents: `developer` (pushes, opens a pull request, `model` pinned) and `scout` (read-only by its role, no connections).
+- Two agents: `developer` (pushes, opens a pull request, `model` pinned) and `scout` (read-only by its role; its environment selects no connections).
 
 ## Outline
 
@@ -183,82 +225,59 @@ Config repository: https://github.com/musabeytekin/exradius-outline. Project: on
 `exradius.yaml`:
 
 ```yaml
-version: 1
-
+version: 2
 project:
   slug: outline
   name: Outline
   description: Team knowledge base. TypeScript on Node, Postgres and Redis.
-
 secret_store: outline-platform
-
-resources:
-  memory: 6g
-
 repositories:
   - name: outline
     url: https://github.com/musabeytekin/outline.git
     branch: main
-    credential: "${secret:GITHUB_TOKEN}"
+    credential: ${secret:GITHUB_TOKEN}
     push: true
-
-workstation:
-  dockerfile: docker/workstation.Dockerfile
-  setup:
-    - cd outline && yarn install --immutable
-    - cd outline && NODE_ENV=test yarn sequelize db:create && NODE_ENV=test yarn sequelize db:migrate
-  cache:
-    - ~/.yarn/berry/cache
-
 services:
   postgres:
     image: postgres:16
     env:
       POSTGRES_USER: user
-      POSTGRES_PASSWORD: "${secret:DB_PASSWORD}"
+      POSTGRES_PASSWORD: ${secret:DB_PASSWORD}
       POSTGRES_DB: outline
-    ports: [5432]
+    ports:
+      - 5432
     ready:
-      command: [pg_isready, -h, 127.0.0.1, -U, user, -d, outline]
+      command:
+        - pg_isready
+        - -h
+        - 127.0.0.1
+        - -U
+        - user
+        - -d
+        - outline
   redis:
     image: redis:7
-    ports: [6379]
-    ready: {tcp: 6379}
-
-env:
-  NODE_ENV: test
-  DATABASE_URL: "postgres://user:${secret:DB_PASSWORD}@postgres:5432/outline-test"
-  REDIS_URL: redis://redis:6379
-  URL: http://localhost:3000
-  SMTP_HOST: smtp.example.com
-  SMTP_USERNAME: test
-  SMTP_FROM_EMAIL: hello@example.com
-  SMTP_REPLY_EMAIL: hello@example.com
-
-network:
-  allow:
-    - registry.yarnpkg.com
-
+    ports:
+      - 6379
+    ready:
+      tcp: 6379
 notes: |
   Run the server tests with `yarn test:server` (needs the test database, created by the
   setup commands) and the app tests with `yarn test:app`; one file with
   `yarn test:server <path>`. Lint with `yarn lint`.
   The repository's .env.test supplies SECRET_KEY and UTILS_SECRET and points DATABASE_URL
   at 127.0.0.1; the DATABASE_URL set here wins and points at the postgres service.
-
 connections:
   github:
     catalog: github
     config:
-      token: "${secret:GITHUB_TOKEN}"
-
+      token: ${secret:GITHUB_TOKEN}
 agents:
   developer:
     name: Developer
     identity:
       name: Developer
       email: dev-bot@example.com
-    connections: [github]
     role: |
       You take tickets that ask for a change to the code: bug fixes, features,
       refactors, dependency updates. You implement the change following the conventions
@@ -277,6 +296,7 @@ agents:
       seen what you did not see.
       After pushing, open a pull request against the repository's main branch with the
       GitHub tool and link it in your result. Do not leave this to the reviewer.
+    environment: developer
   scout:
     name: Scout
     role: |
@@ -284,6 +304,66 @@ agents:
       something is, why something happens, what a change would affect. You investigate and
       report findings with file paths and evidence. You never change code, push or open
       pull requests.
+    environment: scout
+workstations:
+  development:
+    dockerfile: docker/workstation.Dockerfile
+environments:
+  developer:
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgres://user:${secret:DB_PASSWORD}@postgres:5432/outline-test
+      REDIS_URL: redis://redis:6379
+      URL: http://localhost:3000
+      SMTP_HOST: smtp.example.com
+      SMTP_USERNAME: test
+      SMTP_FROM_EMAIL: hello@example.com
+      SMTP_REPLY_EMAIL: hello@example.com
+    resources:
+      memory: 6g
+    network:
+      allow:
+        - registry.yarnpkg.com
+    setup:
+      - cd outline && yarn install --immutable
+      - cd outline && NODE_ENV=test yarn sequelize db:create && NODE_ENV=test yarn sequelize db:migrate
+    cache:
+      - ~/.yarn/berry/cache
+    workstation: development
+    repositories:
+      - outline
+    services:
+      - postgres
+      - redis
+    connections:
+      - github
+  scout:
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgres://user:${secret:DB_PASSWORD}@postgres:5432/outline-test
+      REDIS_URL: redis://redis:6379
+      URL: http://localhost:3000
+      SMTP_HOST: smtp.example.com
+      SMTP_USERNAME: test
+      SMTP_FROM_EMAIL: hello@example.com
+      SMTP_REPLY_EMAIL: hello@example.com
+    resources:
+      memory: 6g
+    network:
+      allow:
+        - registry.yarnpkg.com
+    setup:
+      - cd outline && yarn install --immutable
+      - cd outline && NODE_ENV=test yarn sequelize db:create && NODE_ENV=test yarn sequelize db:migrate
+    cache:
+      - ~/.yarn/berry/cache
+    workstation: development
+    repositories:
+      - outline
+    services:
+      - postgres
+      - redis
+    connections: []
 ```
 
 `docker/workstation.Dockerfile`:
@@ -310,7 +390,7 @@ Choices:
 - `cache: [~/.yarn/berry/cache]`: Yarn 4's global cache (`enableGlobalCache` is the default and the repository's `.yarnrc.yml` does not turn it off), kept between runs so only the first run downloads the archives.
 - `resources.memory: 6g`: `yarn install` peaks around 2.3 GB (a run was killed with exit 137 when the home was still in RAM), and the server tests run Jest workers on top.
 - `setup` step 2 runs `sequelize db:create` and `db:migrate` with `NODE_ENV=test`: the server tests need a migrated test database on the postgres service.
-- `DATABASE_URL` points at `outline-test` on host `postgres`: the repository's `.env.test` points at 127.0.0.1; the project `env` wins and points at the service.
+- `DATABASE_URL` points at `outline-test` on host `postgres`: the repository's `.env.test` points at 127.0.0.1; the environment's `env` wins and points at the service.
 - `SECRET_KEY` and `UTILS_SECRET` are not in `env` or the store: `.env.test` supplies them for test runs; only `DB_PASSWORD` and `GITHUB_TOKEN` are real store keys.
 - SMTP and `URL` values are plain text: Outline's config validation requires them, their values do not matter for tests and are not secret.
 - `redis` with `ready: {tcp: 6379}`: the image has no HEALTHCHECK; a listening port is the readiness signal.
@@ -324,90 +404,65 @@ Config repository: https://github.com/musabeytekin/exradius-saleor. Project: two
 `exradius.yaml`:
 
 ```yaml
-version: 1
-
+version: 2
 project:
   slug: saleor
   name: Saleor
   description: Headless e-commerce platform. Python GraphQL API and a separate TypeScript dashboard.
-
 secret_store: saleor-platform
-
-resources:
-  memory: 4g
-
 repositories:
   - name: saleor
     url: https://github.com/musabeytekin/saleor.git
     branch: main
-    credential: "${secret:GITHUB_TOKEN}"
+    credential: ${secret:GITHUB_TOKEN}
     push: true
   - name: saleor-dashboard
     url: https://github.com/musabeytekin/saleor-dashboard.git
     branch: main
-    credential: "${secret:GITHUB_TOKEN}"
+    credential: ${secret:GITHUB_TOKEN}
     push: true
-
-workstation:
-  dockerfile: docker/workstation.Dockerfile
-  setup:
-    - cd saleor && uv sync --locked
-    - cd saleor-dashboard && pnpm install --frozen-lockfile
-  cache:
-    - ~/.cache/uv
-    - ~/.local/share/pnpm/store
-
 services:
   postgres:
     image: postgres:15-alpine
     env:
       POSTGRES_USER: saleor
-      POSTGRES_PASSWORD: "${secret:DB_PASSWORD}"
+      POSTGRES_PASSWORD: ${secret:DB_PASSWORD}
       POSTGRES_DB: saleor
-    ports: [5432]
+    ports:
+      - 5432
     ready:
-      command: [pg_isready, -h, 127.0.0.1, -U, saleor, -d, saleor]
+      command:
+        - pg_isready
+        - -h
+        - 127.0.0.1
+        - -U
+        - saleor
+        - -d
+        - saleor
     memory: 512m
   cache:
     image: valkey/valkey:8.1-alpine
-    ports: [6379]
-    ready: {tcp: 6379}
-
-env:
-  DATABASE_URL: "postgres://saleor:${secret:DB_PASSWORD}@postgres:5432/saleor"
-  CACHE_URL: redis://cache:6379/0
-  CELERY_BROKER_URL: redis://cache:6379/1
-  SECRET_KEY: local-test-key
-  DEFAULT_FROM_EMAIL: noreply@example.com
-  pnpm_config_store_dir: /home/runner/.local/share/pnpm/store
-  UV_LINK_MODE: copy
-
-network:
-  allow:
-    - pypi.org
-    - files.pythonhosted.org
-    - registry.npmjs.org
-
+    ports:
+      - 6379
+    ready:
+      tcp: 6379
 notes: |
   API (saleor/): run tests with `uv run pytest saleor/<app> -n 0` inside the saleor folder
   (the suite defaults to pytest-xdist; -n 0 keeps a single worker). Lint with `uv run ruff check`.
   The test settings create their own test database on the postgres service.
   Dashboard (saleor-dashboard/): `pnpm run test`, `pnpm run check-types`, `pnpm run lint`.
   The two repositories are released separately; open one pull request per repository you change.
-
 connections:
   github:
     catalog: github
     config:
-      token: "${secret:GITHUB_TOKEN}"
-
+      token: ${secret:GITHUB_TOKEN}
 agents:
   developer:
     name: Developer
     identity:
       name: Developer
       email: dev-bot@example.com
-    connections: [github]
     role: |
       You take tickets that ask for a change to the code of the API or the dashboard:
       bug fixes, features, refactors, dependency updates. You implement the change
@@ -426,6 +481,7 @@ agents:
       seen what you did not see.
       After pushing, open a pull request against each changed repository's main branch
       with the GitHub tool and link them in your result. Do not leave this to the reviewer.
+    environment: developer
   scout:
     name: Scout
     role: |
@@ -433,6 +489,72 @@ agents:
       something is, why something happens, what a change would affect. You investigate and
       report findings with file paths and evidence. You never change code, push or open
       pull requests.
+    environment: scout
+workstations:
+  development:
+    dockerfile: docker/workstation.Dockerfile
+environments:
+  developer:
+    env:
+      DATABASE_URL: postgres://saleor:${secret:DB_PASSWORD}@postgres:5432/saleor
+      CACHE_URL: redis://cache:6379/0
+      CELERY_BROKER_URL: redis://cache:6379/1
+      SECRET_KEY: local-test-key
+      DEFAULT_FROM_EMAIL: noreply@example.com
+      pnpm_config_store_dir: /home/runner/.local/share/pnpm/store
+      UV_LINK_MODE: copy
+    resources:
+      memory: 4g
+    network:
+      allow:
+        - pypi.org
+        - files.pythonhosted.org
+        - registry.npmjs.org
+    setup:
+      - cd saleor && uv sync --locked
+      - cd saleor-dashboard && pnpm install --frozen-lockfile
+    cache:
+      - ~/.cache/uv
+      - ~/.local/share/pnpm/store
+    workstation: development
+    repositories:
+      - saleor
+      - saleor-dashboard
+    services:
+      - postgres
+      - cache
+    connections:
+      - github
+  scout:
+    env:
+      DATABASE_URL: postgres://saleor:${secret:DB_PASSWORD}@postgres:5432/saleor
+      CACHE_URL: redis://cache:6379/0
+      CELERY_BROKER_URL: redis://cache:6379/1
+      SECRET_KEY: local-test-key
+      DEFAULT_FROM_EMAIL: noreply@example.com
+      pnpm_config_store_dir: /home/runner/.local/share/pnpm/store
+      UV_LINK_MODE: copy
+    resources:
+      memory: 4g
+    network:
+      allow:
+        - pypi.org
+        - files.pythonhosted.org
+        - registry.npmjs.org
+    setup:
+      - cd saleor && uv sync --locked
+      - cd saleor-dashboard && pnpm install --frozen-lockfile
+    cache:
+      - ~/.cache/uv
+      - ~/.local/share/pnpm/store
+    workstation: development
+    repositories:
+      - saleor
+      - saleor-dashboard
+    services:
+      - postgres
+      - cache
+    connections: []
 ```
 
 `docker/workstation.Dockerfile`:
@@ -480,35 +602,19 @@ Config repository: https://github.com/musabeytekin/exradius-plane (private). Pro
 `exradius.yaml`:
 
 ```yaml
-version: 1
-
+version: 2
 project:
   slug: plane
   name: Plane
-  description: Open-source project management. TypeScript/React web apps (pnpm + Turbo monorepo) and a Python Django API; Postgres, Valkey, RabbitMQ and S3-compatible storage.
-
+  description: Open-source project management. TypeScript/React web apps (pnpm + Turbo monorepo) and a
+    Python Django API; Postgres, Valkey, RabbitMQ and S3-compatible storage.
 secret_store: plane
-
-resources:
-  memory: 6g
-
 repositories:
   - name: plane
     url: https://github.com/musabeytekin/plane.git
     branch: preview
-    credential: "${secret:GITHUB_TOKEN}"
+    credential: ${secret:GITHUB_TOKEN}
     push: true
-
-workstation:
-  dockerfile: docker/workstation.Dockerfile
-  setup:
-    - cd plane && pnpm install --frozen-lockfile
-    - cd plane/apps/api && uv sync --locked
-    - mkdir -p plane/apps/api/plane/static-assets/collected-static
-  cache:
-    - ~/.local/share/pnpm/store
-    - ~/.cache/uv
-
 services:
   postgres:
     image: postgres:15.7-alpine
@@ -516,85 +622,51 @@ services:
       POSTGRES_USER: plane
       POSTGRES_PASSWORD: plane
       POSTGRES_DB: plane
-    ports: [5432]
+    ports:
+      - 5432
     ready:
-      command: [pg_isready, -h, 127.0.0.1, -U, plane, -d, plane]
+      command:
+        - pg_isready
+        - -h
+        - 127.0.0.1
+        - -U
+        - plane
+        - -d
+        - plane
   redis:
     image: valkey/valkey:7.2.11-alpine
-    ports: [6379]
-    ready: {tcp: 6379}
+    ports:
+      - 6379
+    ready:
+      tcp: 6379
   rabbitmq:
     image: rabbitmq:3.13.6-management-alpine
     env:
       RABBITMQ_DEFAULT_USER: plane
       RABBITMQ_DEFAULT_PASS: plane
       RABBITMQ_DEFAULT_VHOST: plane
-    ports: [5672]
-    ready: {tcp: 5672}
+    ports:
+      - 5672
+    ready:
+      tcp: 5672
   minio:
     image: docker.io/pgsty/silo:RELEASE.2026-09-16T00-00-00Z
     command:
       - /bin/sh
       - -c
-      - >-
-        mkdir -p /export/uploads
-        && (silo server /export --console-address ':9090' &)
-        && sleep 3
-        && mc alias set local http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"
-        && (mc mb local/uploads -p || true)
-        && tail -f /dev/null
+      - mkdir -p /export/uploads && (silo server /export --console-address ':9090' &) && sleep 3 && mc
+        alias set local http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" && (mc mb local/uploads
+        -p || true) && tail -f /dev/null
     env:
       MINIO_ROOT_USER: access-key
       MINIO_ROOT_PASSWORD: secret-key
-    ports: [9000]
+    ports:
+      - 9000
     ready:
-      command: [mc, ls, local/uploads]
-
-env:
-  DJANGO_SETTINGS_MODULE: plane.settings.test
-  DEBUG: 0
-  SECRET_KEY: exradius-local-test-key
-  DATABASE_URL: postgresql://plane:plane@postgres:5432/plane
-  POSTGRES_USER: plane
-  POSTGRES_PASSWORD: plane
-  POSTGRES_HOST: postgres
-  POSTGRES_DB: plane
-  POSTGRES_PORT: 5432
-  REDIS_HOST: redis
-  REDIS_PORT: 6379
-  REDIS_URL: redis://redis:6379/
-  RABBITMQ_HOST: rabbitmq
-  RABBITMQ_PORT: 5672
-  RABBITMQ_USER: plane
-  RABBITMQ_PASSWORD: plane
-  RABBITMQ_VHOST: plane
-  AWS_REGION: ""
-  AWS_ACCESS_KEY_ID: access-key
-  AWS_SECRET_ACCESS_KEY: secret-key
-  AWS_S3_ENDPOINT_URL: http://minio:9000
-  AWS_S3_BUCKET_NAME: uploads
-  USE_MINIO: 0
-  EMAIL_HOST: test-smtp.invalid
-  CORS_ALLOWED_ORIGINS: "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3100"
-  WEB_URL: http://localhost:8000
-  APP_BASE_URL: http://localhost:3000
-  ADMIN_BASE_URL: http://localhost:3001
-  ADMIN_BASE_PATH: /god-mode
-  SPACE_BASE_URL: http://localhost:3002
-  SPACE_BASE_PATH: /spaces
-  LIVE_BASE_URL: http://localhost:3100
-  LIVE_BASE_PATH: /live
-  LIVE_SERVER_SECRET_KEY: secret-key
-  NODE_OPTIONS: --max-old-space-size=4096
-  pnpm_config_store_dir: /home/runner/.local/share/pnpm/store
-  UV_LINK_MODE: copy
-
-network:
-  allow:
-    - registry.npmjs.org
-    - pypi.org
-    - files.pythonhosted.org
-
+      command:
+        - mc
+        - ls
+        - local/uploads
 notes: |
   One repository, /work/plane, default branch `preview` (pull requests target preview,
   not main). AGENTS.md at the root is the team's own guide; follow it.
@@ -618,17 +690,14 @@ notes: |
 
   Services: postgres (plane/plane), redis (Valkey), rabbitmq (vhost plane) for Celery,
   minio (S3 with bucket `uploads`). All credentials are throwaway test values.
-
 connections:
   github:
     catalog: github
     config:
-      token: "${secret:GITHUB_TOKEN}"
-
+      token: ${secret:GITHUB_TOKEN}
 agents:
   developer:
     name: Developer
-    connections: [github]
     role: |
       You take tickets that ask for a change to Plane's code, web apps or API: bug fixes,
       features, refactors, dependency updates. You implement the change following
@@ -650,6 +719,7 @@ agents:
       seen what you did not see.
       After pushing, open a pull request against `preview` with the GitHub tool and link
       it in your result. Do not leave this to the reviewer.
+    environment: developer
   scout:
     name: Scout
     role: |
@@ -657,6 +727,136 @@ agents:
       something is, why something happens, what a change would affect. You investigate and
       report findings with file paths and evidence. You never change code, push or open
       pull requests.
+    environment: scout
+workstations:
+  development:
+    dockerfile: docker/workstation.Dockerfile
+environments:
+  developer:
+    env:
+      DJANGO_SETTINGS_MODULE: plane.settings.test
+      DEBUG: 0
+      SECRET_KEY: exradius-local-test-key
+      DATABASE_URL: postgresql://plane:plane@postgres:5432/plane
+      POSTGRES_USER: plane
+      POSTGRES_PASSWORD: plane
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: plane
+      POSTGRES_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_URL: redis://redis:6379/
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: plane
+      RABBITMQ_PASSWORD: plane
+      RABBITMQ_VHOST: plane
+      AWS_REGION: ''
+      AWS_ACCESS_KEY_ID: access-key
+      AWS_SECRET_ACCESS_KEY: secret-key
+      AWS_S3_ENDPOINT_URL: http://minio:9000
+      AWS_S3_BUCKET_NAME: uploads
+      USE_MINIO: 0
+      EMAIL_HOST: test-smtp.invalid
+      CORS_ALLOWED_ORIGINS: http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3100
+      WEB_URL: http://localhost:8000
+      APP_BASE_URL: http://localhost:3000
+      ADMIN_BASE_URL: http://localhost:3001
+      ADMIN_BASE_PATH: /god-mode
+      SPACE_BASE_URL: http://localhost:3002
+      SPACE_BASE_PATH: /spaces
+      LIVE_BASE_URL: http://localhost:3100
+      LIVE_BASE_PATH: /live
+      LIVE_SERVER_SECRET_KEY: secret-key
+      NODE_OPTIONS: --max-old-space-size=4096
+      pnpm_config_store_dir: /home/runner/.local/share/pnpm/store
+      UV_LINK_MODE: copy
+    resources:
+      memory: 6g
+    network:
+      allow:
+        - registry.npmjs.org
+        - pypi.org
+        - files.pythonhosted.org
+    setup:
+      - cd plane && pnpm install --frozen-lockfile
+      - cd plane/apps/api && uv sync --locked
+      - mkdir -p plane/apps/api/plane/static-assets/collected-static
+    cache:
+      - ~/.local/share/pnpm/store
+      - ~/.cache/uv
+    workstation: development
+    repositories:
+      - plane
+    services:
+      - postgres
+      - redis
+      - rabbitmq
+      - minio
+    connections:
+      - github
+  scout:
+    env:
+      DJANGO_SETTINGS_MODULE: plane.settings.test
+      DEBUG: 0
+      SECRET_KEY: exradius-local-test-key
+      DATABASE_URL: postgresql://plane:plane@postgres:5432/plane
+      POSTGRES_USER: plane
+      POSTGRES_PASSWORD: plane
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: plane
+      POSTGRES_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_URL: redis://redis:6379/
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: plane
+      RABBITMQ_PASSWORD: plane
+      RABBITMQ_VHOST: plane
+      AWS_REGION: ''
+      AWS_ACCESS_KEY_ID: access-key
+      AWS_SECRET_ACCESS_KEY: secret-key
+      AWS_S3_ENDPOINT_URL: http://minio:9000
+      AWS_S3_BUCKET_NAME: uploads
+      USE_MINIO: 0
+      EMAIL_HOST: test-smtp.invalid
+      CORS_ALLOWED_ORIGINS: http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3100
+      WEB_URL: http://localhost:8000
+      APP_BASE_URL: http://localhost:3000
+      ADMIN_BASE_URL: http://localhost:3001
+      ADMIN_BASE_PATH: /god-mode
+      SPACE_BASE_URL: http://localhost:3002
+      SPACE_BASE_PATH: /spaces
+      LIVE_BASE_URL: http://localhost:3100
+      LIVE_BASE_PATH: /live
+      LIVE_SERVER_SECRET_KEY: secret-key
+      NODE_OPTIONS: --max-old-space-size=4096
+      pnpm_config_store_dir: /home/runner/.local/share/pnpm/store
+      UV_LINK_MODE: copy
+    resources:
+      memory: 6g
+    network:
+      allow:
+        - registry.npmjs.org
+        - pypi.org
+        - files.pythonhosted.org
+    setup:
+      - cd plane && pnpm install --frozen-lockfile
+      - cd plane/apps/api && uv sync --locked
+      - mkdir -p plane/apps/api/plane/static-assets/collected-static
+    cache:
+      - ~/.local/share/pnpm/store
+      - ~/.cache/uv
+    workstation: development
+    repositories:
+      - plane
+    services:
+      - postgres
+      - redis
+      - rabbitmq
+      - minio
+    connections: []
 ```
 
 `docker/workstation.Dockerfile`:
@@ -708,11 +908,11 @@ Choices:
 
 ## Patterns the four share
 
-- A Dockerfile per workstation, `FROM` the official image of the main language at the version the repository pins, Debian/Ubuntu variant.
+- One workstation definition, a Dockerfile, selected by both environments, `FROM` the official image of the main language at the version the repository pins, Debian/Ubuntu variant.
 - Tool versions taken from CI first, then the repository (`.nvmrc`, `packageManager`, `.python-version`, `requires-python`, the developer's uv), prepared in the image under `/opt` with `chmod -R a+rX` and an `ENV` that points at them.
 - Setup commands that install dependencies with the lockfile frozen (`--immutable`, `--locked`, `--frozen-lockfile`) and prepare databases; nothing that needs root.
-- A `workstation.cache` entry for every package manager in setup, and `resources.memory` from the heaviest step.
+- In each environment, a `cache` entry for every package manager in its setup, and `resources.memory` from the heaviest step.
 - Services from stock images (with a `command` where compose has one) and a TCP-based `ready` check; secrets only for values that are really secret, referenced the same way in the service and in `env`.
 - `network.allow` with the registries of the package managers in setup, plus whatever the check showed the build reaching first (a mirror); nothing listed "just in case".
 - `notes` that give each area's check commands as they work in a run, with the fast form for one file or package, and say what cannot run there.
-- `developer` (push, pull request, `github` connection) and `scout` (read-only) agents, each role opening with the tickets the agent takes and, for the developer, ending with when the work is done and how it is delivered. All four push; a project with `push: false` drops the `github` connection, the token and the role's delivery sentence, and a project without secrets has no `secret_store`.
+- `developer` (push, pull request, an environment with the `github` connection) and `scout` (read-only, an environment without connections) agents, each role opening with the tickets the agent takes and, for the developer, ending with when the work is done and how it is delivered. All four push; a project with `push: false` drops the `github` connection, the token and the role's delivery sentence, and a project without secrets has no `secret_store`.

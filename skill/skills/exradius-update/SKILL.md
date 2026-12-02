@@ -23,8 +23,10 @@ update that rewrites the file is a failed update.
 
 This skill is for a project that has a config. Without an `exradius.yaml`, use the
 `exradius-project` skill of this plugin. With a failed Verify step or task and its log,
-use that skill's "A failed Verify or task". The file must say `version: 1`; if it says
-another version, stop and say this skill release does not know it.
+use that skill's "A failed Verify or task". Read
+`../exradius-project/references/environments.md`: make changes in the affected
+environment, account for all agents that select it, and run Docker checks with
+`--environment NAME`.
 
 ## What to read, and when
 
@@ -118,29 +120,13 @@ the tests never touch may not belong in the file.
 
 **Exradius and this skill.** Run `bash ${CLAUDE_SKILL_DIR}/scripts/check.sh --validate
 <config folder>`: an error here is a key or a catalog entry that changed in Exradius
-since the file was written (references/schema.md says what replaces it). Then, by the
-skill release that wrote the file (the report's first lines name it), what the file may
-lack:
-
-- before 0.7.0: in the role of each agent that changes code, the sentences about proof
-  from the running application (the setup skill's SKILL.md, "Roles"), and for an
-  application with pages a browser shows, the `playwright` connection with what it needs
-  (Chromium's libraries in the Dockerfile, the browser in setup, its cache folder, a
-  screenshot at the end of `check/start-app.sh`; references/running-the-app.md, "Proof
-  of a change"). The connection is a default with a cost, so propose it and let the
-  developer decide; the role's sentences go in either way, in the form without a
-  browser when they decline;
-- before 0.6.0: `check/reviewed.json`. Nothing to fix; step 5 writes it;
-- before 0.5.0: `notes` that say how to run the application, the services and system
-  packages only its start needs, and `check/start-app.sh` (references/running-the-app.md);
-  a test mode in `env` (`RAILS_ENV=test`), which a plain start then inherits;
-- before 0.4.0: `network.allow` (the agent then reaches no package registry: propose it
-  from the registries setup uses); `notes` commands that were never run under a run's
-  conditions; roles that do not open with the tickets the agent takes (routing reads
-  that sentence);
-- before 0.2.0: `resources.memory`, `workstation.cache`, and a service `command` in place
-  of a service Dockerfile that only changes the command;
-- repository URLs that are not `https://`.
+since the file was written (references/schema.md says what replaces it). Validate against the current schema only (`version: 2`): a file in an
+earlier format is rejected as a whole, by Exradius as by the check, and is written
+again with the setup skill rather than patched here. Review the affected environments and the
+agents using each one. Keep image definitions in `workstations`, resource definitions
+in their catalogs, and setup, caches, variables, resource limits, network and resource
+selection in `environments`. An agent selects its environment and has no connection
+override. Do not add compatibility branches for older config formats.
 
 **The runs.** What the developer brings from Exradius: an agent's result that says a
 check could not run or a host was refused (the task page's Network tab names the host),
@@ -149,12 +135,13 @@ finding with better evidence than any diff. Do not ask for these when none were 
 
 ## 3. Let the check find what broke
 
-Before editing anything, run the check on the config as it is and the code as it is now,
+Before editing, run the check for each affected environment using its selected code,
 with the commands `notes` give as `--run` (the narrow form of each) and
-`check/start-app.sh` as `--run-file` when the file is there:
+`check/start-app.sh` as `--run-file` only for an environment that needs that application.
+Omit repository and application commands for tools-only environments:
 
 ```bash
-bash ${CLAUDE_SKILL_DIR}/scripts/check.sh \
+bash ${CLAUDE_SKILL_DIR}/scripts/check.sh --environment <name> \
   --repo <name>=<path to checkout> [--repo ...] \
   --run '<a check command from notes>' [--run ...] \
   --run-file <config folder>/check/start-app.sh \
@@ -182,7 +169,13 @@ down each edit with its reason. what-changes-mean.md has the cases; the rules:
 - **The sources rank as in setup**: CI first (it starts from a clean clone, as a run
   does), then what the team's guide tells agents to run, then lockfiles and version
   files, then Makefile and package scripts, then README.
-- **Take away as well as add.** A service nothing connects to any more, an `env` entry
+- **Edit the environment the finding belongs to.** A change in a repository concerns
+  the environments that select it; an environment that only reads the source needs no
+  new service or setup command because the application gained one. An edit to an
+  environment reaches every agent that names it: when only one of them needs the
+  change, that agent gets an environment of its own.
+- **Take away as well as add.** A service nothing connects to any more (its selection in
+  each environment, and its definition once no environment selects it), an `env` entry
   the application stopped reading, a `network.allow` host and a `cache` path of a
   package manager that is gone, a `notes` line about a suite that was deleted, a
   `${secret:...}` nothing uses. Stale lines mislead an agent as much as missing ones.
@@ -192,7 +185,7 @@ down each edit with its reason. what-changes-mean.md has the cases; the rules:
 - **`notes` and roles** change only where a statement stopped being true or a new
   command, area or surprise appeared. A date in `notes` ("red on main in November") is
   rechecked, not carried forward.
-- **`resources.memory`** follows the check's Memory line when the peak moved (the setup
+- **`environments.<name>.resources.memory`** follows the check's Memory line when the peak moved (the setup
   skill's rule: the highest peak, plus the running application, plus about 1 GB, at
   least `4g`). Do not lower it on one quiet measurement.
 
@@ -248,7 +241,8 @@ Show the developer, briefly:
 
 Then the order of publishing, which a new key changes. Exradius reads the branch head for
 every task: from the moment a config that references a key the store does not hold is on
-that branch, every task of the project is rejected for the missing key.
+that branch, every task whose agent's environment needs that key is rejected for it
+(the agents of the other environments keep running).
 
 - **No new key**: with the go-ahead, push to the config repository's branch, or open a
   pull request when the branch is protected or the config lives in `.exradius/`.
@@ -257,7 +251,7 @@ that branch, every task of the project is rejected for the missing key.
 - A key that is no longer referenced can leave the store after the merge; say which.
 
 Tell the developer what the push sets off: Verify reruns by itself on the new commit, a
-changed Dockerfile is built before the next run starts, a changed `cache` path starts
+changed Dockerfile is built before the next run starts, a changed `cache` path, and a renamed environment, start
 cold once. End with the message for the admin when there is one: the keys to add (name,
 format, where to get it, the permission it needs) and to remove, and what only the
 install can provide (a private address to allow, a pull secret). When nothing concerns

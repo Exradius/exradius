@@ -1,5 +1,8 @@
 # Projects as config repositories
 
+Agents select [environments](environments.md), including their repositories, workstation,
+services and MCP connections. The configuration has one supported schema (`version: 2`).
+
 Agreed 2026-11-07. Supersedes the panel-defined project (repositories, environment,
 services, secrets, agents, connections and notes edited in the admin panel) and the
 `.exradius` compose design that was reverted. Internal design for the implementation
@@ -34,90 +37,124 @@ Location: `exradius.yaml` at the repository root; if absent, `.exradius/exradius
 configured branch, defaulting to the remote's default branch.
 
 ```yaml
-version: 1
-
+version: 2
 project:
-  slug: bank                      # [a-z][a-z0-9-]*, unique across Exradius; tasks name it
+  slug: bank
   name: Bank of Anthos
   description: Sample retail bank, Java and Python services.
-
-secret_store: bank-platform       # every ${secret:NAME} below resolves from this store
-
-repositories:                     # cloned into the project directory, one folder each
-  - name: bank-of-anthos          # folder name
+secret_store: bank-platform
+repositories:
+  - name: bank-of-anthos
     url: https://github.com/acme/bank-of-anthos.git
     branch: main
-    credential: ${secret:GITHUB_TOKEN}   # optional; token or user:password
-    push: true                           # default false; needs credential
-
-workstation:                      # the agent's container image; one of image / dockerfile
-  image: bank-of-anthos-dev:latest
-  # dockerfile: docker/workstation.Dockerfile   # path in the config repository
-  # context: docker/                            # build context, default: the Dockerfile's directory
-  setup:                          # run after cloning, in the workstation, project dir as cwd
-    - cp -r /opt/m2 ~/.m2
-  cache:                          # optional; kept across the project's runs, shared by them
-    - ~/.m2/repository            # ~-relative or absolute, outside /work
-
-resources:                        # optional
-  memory: 6g                      # the workstation (setup, run); its request and limit
-
-services:                         # dependencies started next to the agent, by host name on localhost
+    credential: ${secret:GITHUB_TOKEN}
+    push: true
+services:
   postgres:
-    image: postgres:16            # or dockerfile: + context: as above
+    image: postgres:16
     env:
       POSTGRES_USER: app
       POSTGRES_DB: app
       POSTGRES_PASSWORD: ${secret:DB_PASSWORD}
-    ports: [5432]                 # documentation for the agent; unique across services
-    ready: {command: [pg_isready, -U, app]}   # or {tcp: 5432}; default: image HEALTHCHECK or "running"
-    memory: 512m                  # optional; its request and limit, like resources.memory
+    ports:
+      - 5432
+    ready:
+      command:
+        - pg_isready
+        - -U
+        - app
+    memory: 512m
   minio:
     image: minio/minio
-    command: [server, /data]      # optional; the container's arguments, the entrypoint is kept
-
-env:                              # project environment, in the workstation and setup
-  DATABASE_URL: postgres://app:${secret:DB_PASSWORD}@postgres:5432/app
-
-network:                          # optional; what the agent may reach besides its model,
-  allow:                          # repositories and connections (setup reaches any host)
-    - repo.maven.apache.org
-    - pypi.org
-    - '*.pythonhosted.org'        # quoted: * starts a YAML alias
-
-notes: |                          # quoted in the environment section; optional
+    command:
+      - server
+      - /data
+notes: |
   Python services: uv run pytest in the service directory. Java: mvn test per module.
-
-connections:                      # MCP servers agents may use; optional
-  github:                         # catalog item: known transport, declared config keys
+connections:
+  github:
     catalog: github
-    config: {token: "${secret:GITHUB_TOKEN}"}   # quoted: { } is YAML flow syntax
-  internal-docs:                  # custom, mcpServers style (stdio)
+    config:
+      token: ${secret:GITHUB_TOKEN}
+  internal-docs:
     command: npx
-    args: ["-y", "@acme/docs-mcp@1.4.2"]
-    env: {DOCS_TOKEN: "${secret:DOCS_TOKEN}"}
-  tracker:                        # custom, mcpServers style (http)
+    args:
+      - -y
+      - '@acme/docs-mcp@1.4.2'
+    env:
+      DOCS_TOKEN: ${secret:DOCS_TOKEN}
+  tracker:
     url: https://mcp.example.com/mcp
-    headers: {Authorization: "Bearer ${secret:TRACKER_TOKEN}"}
-
-agents:                           # at least one
+    headers:
+      Authorization: Bearer ${secret:TRACKER_TOKEN}
+agents:
   developer:
-    name: Developer               # default: the slug, capitalised
-    role: |                       # optional; appended after the environment section
+    name: Developer
+    role: |
       You are a software developer on this team. ...
-    model: claude-sonnet-5-5      # optional; default: the runtime's default
-    provider: main                # optional; a provider name from the panel; default: the default provider
-    runtime: claude_code          # optional; default claude_code
-    identity: {name: Developer, email: dev-bot@acme.com}   # defaults: name; <agent>@<project>.exradius.local
-    connections: [github]         # optional; names from `connections`
+    model: claude-sonnet-5-5
+    provider: main
+    runtime: claude_code
+    identity:
+      name: Developer
+      email: dev-bot@acme.com
+    environment: developer
   scout:
     role: You investigate and report. You never change code.
+    environment: scout
+workstations:
+  development:
+    image: bank-of-anthos-dev:latest
+environments:
+  developer:
+    env:
+      DATABASE_URL: postgres://app:${secret:DB_PASSWORD}@postgres:5432/app
+    resources:
+      memory: 6g
+    network:
+      allow:
+        - repo.maven.apache.org
+        - pypi.org
+        - '*.pythonhosted.org'
+    setup:
+      - cp -r /opt/m2 ~/.m2
+    cache:
+      - ~/.m2/repository
+    workstation: development
+    repositories:
+      - bank-of-anthos
+    services:
+      - postgres
+      - minio
+    connections:
+      - github
+  scout:
+    env:
+      DATABASE_URL: postgres://app:${secret:DB_PASSWORD}@postgres:5432/app
+    resources:
+      memory: 6g
+    network:
+      allow:
+        - repo.maven.apache.org
+        - pypi.org
+        - '*.pythonhosted.org'
+    setup:
+      - cp -r /opt/m2 ~/.m2
+    cache:
+      - ~/.m2/repository
+    workstation: development
+    repositories:
+      - bank-of-anthos
+    services:
+      - postgres
+      - minio
+    connections: []
 ```
 
 Rules:
 
 - `${secret:NAME}` may appear in any string value under `repositories[].credential`,
-  `services.*.env`, `env`, `connections.*` (`config`, `env`, `headers`). Nowhere else.
+  `services.*.env`, `environments.*.env`, `connections.*` (`config`, `env`, `headers`). Nowhere else.
   `NAME` matches `[A-Za-z0-9_.-]+`. The set of names referenced is the project's
   **required keys**; it is computed from the file, never declared.
 - Secrets never appear in the environment section, in the panel, in events or in logs.
@@ -130,22 +167,22 @@ Rules:
   `exradius`, nor any repository folder name. Agent and connection names: `[a-z][a-z0-9-]*`.
 - Services share the run's `localhost` (docs/environment-and-services.md §2), so a port is
   listed by one service only: `services.b.ports: 5432 is also a port of service a`.
-- `resources.memory` and a service's `memory` are sizes with a binary unit (`512m`, `6g`,
+- `environments.<name>.resources.memory` and a service's `memory` are sizes with a binary unit (`512m`, `6g`,
   `1.5g`; at least `6m`). Each is the request and the limit of its containers: the run's pod
   is placed on a node with room for it, waiting as "waiting for cluster capacity" until one
   has, and a container over it is killed and fails with "exceeded its declared memory
   (6g)". Undeclared gets the install's default request and no limit
   (docs/run-environment.md §4).
-- `workstation.cache` entries start with `~/` or `/`, name a directory below the home or
+- `environments.<name>.cache` entries start with `~/` or `/`, name a directory below the home or
   the root (not `~`, `/tmp` or `/home/runner` themselves), use no `..`, lie outside `/work`
   and outside `/exradius`, `/opt/exradius`, `/proc`, `/sys`, `/dev`, `/etc/passwd` and
-  `/etc/group`, and are listed once. Each is the directory `caches/<n>-<sanitised path>` of
+  `/etc/group`, and are listed once. Each is the directory `caches/env-<environment hash>-<n>-<sanitised path>` of
   the project volume, mounted at its path in the setup containers and the workstation of
   tasks and Verify; nothing cleans them, and they are deleted with the project
   (docs/run-environment.md §5).
 - A service's `command` is a non-empty list of strings (numbers quoted; `""` is an
   argument), the container's arguments; there is no `entrypoint` key.
-- `network.allow` entries are host names (`pypi.org`), `*.` and a name for every name below
+- `environments.<name>.network.allow` entries are host names (`pypi.org`), `*.` and a name for every name below
   it (`*.pythonhosted.org`, not `pythonhosted.org` itself), or IPv4 addresses; not URLs, not
   `host:port` (every port of an allowed host is allowed), not a bare `*`, not `localhost`
   (the run's own services need no entry), each listed once. During setup a run reaches any
@@ -153,7 +190,7 @@ Rules:
   their catalog hosts), the install's `egress.allow` and these. The environment section names
   the list; a refused host is a `403` naming it, and the task page lists it
   (docs/kubernetes.md §11).
-- Unknown keys anywhere are errors (typos must not pass silently). `version` must be 1.
+- Unknown keys anywhere are errors (typos must not pass silently). `version` must be 2.
 
 ### 2.1 Bridge files
 
@@ -342,7 +379,8 @@ command downloads the browser the server's own version expects
 registry only. The browser's download is redirected to `storage.googleapis.com`, where
 anyone can keep files, so the agent phase is not given it. Verify's "List tools" starts no
 browser, so it passes without one (seen live 2026-11-12: `/opt/google/chrome/chrome` not
-found with the server's default, then a `403` on the download).
+found with the server's default, then a `403` on the download). `connection-sidecars.md`
+proposes that such an entry bring its own container, so the project adds nothing.
 
 A custom connection is the `mcpServers` shape: `command` + `args` + `env` (stdio) or
 `url` + `headers` (http); `type` is accepted and ignored. Exactly one of `catalog`,

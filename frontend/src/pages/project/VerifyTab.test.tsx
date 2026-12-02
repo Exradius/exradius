@@ -32,6 +32,16 @@ describe("verification view", () => {
     expect(screen.getByText("Setup: yarn test")).toBeInTheDocument();
   });
 
+  it("distinguishes identical steps from different environments", async () => {
+    render(<VerificationView v={verification({ steps: [
+      { ...step("Prepare workspace", "passed"), environment: "development" },
+      { ...step("Prepare workspace", "passed"), environment: "analytics" },
+    ] })} />);
+    await userEvent.setup().click(screen.getByRole("button", { name: /2 steps/ }));
+    expect(screen.getByText("development · Prepare workspace")).toBeInTheDocument();
+    expect(screen.getByText("analytics · Prepare workspace")).toBeInTheDocument();
+  });
+
   it("shows a pass as one line with the steps collapsed", () => {
     render(<VerificationView v={verification({ steps: [step("Read config", "passed", "commit x")] })} />);
     expect(screen.getByText("passed")).toBeInTheDocument();

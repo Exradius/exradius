@@ -204,28 +204,29 @@ class AgentDef(_Model):
     """A provider's slug; ``None`` is the default provider."""
     runtime: Literal["claude_code"] = "claude_code"
     identity: IdentityDef | None = None
-    connections: list[str] = Field(default_factory=list)
+    environment: Name
 
 
-class ProjectConfig(_Model):
-    version: Literal[1]
+class EnvironmentDef(_Model):
+    repositories: list[FolderName] = Field(default_factory=list)
+    workstation: Name | None = None
+    services: list[Name] = Field(default_factory=list)
+    connections: list[Name] = Field(default_factory=list)
+    setup: list[NonEmpty] = Field(default_factory=list)
+    cache: list[NonEmpty] = Field(default_factory=list)
+    resources: Resources = Field(default_factory=Resources)
+    env: EnvMap = Field(default_factory=dict)
+    network: NetworkDef = Field(default_factory=NetworkDef)
+
+
+class ProjectResources(_Model):
     project: ProjectInfo
     secret_store: Name | None = None
     repositories: list[RepositoryDef] = Field(default_factory=list)
-    workstation: Workstation = Field(default_factory=Workstation)
-    resources: Resources = Field(default_factory=Resources)
     services: dict[str, ServiceDef] = Field(default_factory=dict)
-    env: EnvMap = Field(default_factory=dict)
     notes: str = ""
-    network: NetworkDef = Field(default_factory=NetworkDef)
     connections: dict[str, ConnectionDef] = Field(default_factory=dict)
     agents: dict[str, AgentDef] = Field(min_length=1)
-
-    # -- derived values --------------------------------------------------------------
-
-    @property
-    def workstation_memory(self) -> int | None:
-        return memory_bytes(self.resources.memory) if self.resources.memory else None
 
     def agent_name(self, slug: str) -> str:
         agent = self.agents[slug]
@@ -259,6 +260,54 @@ class ProjectConfig(_Model):
             "env": dict(conn.env or {}),
             "headers": dict(conn.headers or {}),
         }
+
+
+class ExecutionPlan(ProjectResources):
+    """Selected resources persisted on a run; never accepted as a project config file."""
+
+    environment_name: Name
+    workstation: Workstation = Field(default_factory=Workstation)
+    resources: Resources = Field(default_factory=Resources)
+    env: EnvMap = Field(default_factory=dict)
+    network: NetworkDef = Field(default_factory=NetworkDef)
+
+    @property
+    def workstation_memory(self) -> int | None:
+        return memory_bytes(self.resources.memory) if self.resources.memory else None
+
+    def connection_names(self, agent: str) -> list[str]:
+        return list(self.connections)
+
+
+class ProjectConfig(ProjectResources):
+    version: Literal[2]
+    workstations: dict[Name, _Image] = Field(default_factory=dict)
+    environments: dict[Name, EnvironmentDef] = Field(min_length=1)
+
+    def connection_names(self, agent: str) -> list[str]:
+        return list(self.environments[self.agents[agent].environment].connections)
+
+    def for_agent(self, agent: str) -> ExecutionPlan:
+        return self.for_environment(self.agents[agent].environment)
+
+    def for_environment(self, name: str) -> ExecutionPlan:
+        environment = self.environments[name]
+        image = self.workstations[environment.workstation] if environment.workstation else _Image()
+        repositories = {repo.name: repo for repo in self.repositories}
+        agents = {slug: agent.model_copy(deep=True) for slug, agent in self.agents.items() if agent.environment == name}
+        # Verify checks environments that have not yet been assigned to an agent.
+        if not agents:
+            agents = {"verify": AgentDef(environment=name)}
+        return ExecutionPlan(
+            environment_name=name, project=self.project.model_copy(deep=True), secret_store=self.secret_store,
+            notes=self.notes, agents=agents,
+            repositories=[repositories[key].model_copy(deep=True) for key in environment.repositories],
+            workstation=Workstation(**image.model_dump(), setup=list(environment.setup), cache=list(environment.cache)),
+            services={key: self.services[key].model_copy(deep=True) for key in environment.services},
+            connections={key: self.connections[key].model_copy(deep=True) for key in environment.connections},
+            env=dict(environment.env), network=environment.network.model_copy(deep=True),
+            resources=environment.resources.model_copy(deep=True),
+        )
 
 
 # -- reading the file ----------------------------------------------------------------
@@ -318,7 +367,7 @@ def format_path(loc: tuple[Any, ...]) -> str:
 SECRET_PLACES: tuple[tuple[Any, ...], ...] = (
     ("repositories", int, "credential"),
     ("services", str, "env", str),
-    ("env", str),
+    ("environments", str, "env", str),
     ("connections", str, "config", str),
     ("connections", str, "env", str),
     ("connections", str, "headers", str),
@@ -384,7 +433,7 @@ def _pydantic_errors(exc: ValidationError) -> list[str]:
     for error in exc.errors(include_url=False):
         loc, kind = tuple(error["loc"]), error["type"]
         if kind == "literal_error" and loc == ("version",):
-            message = "must be 1"
+            message = "must be 2"
         elif kind == "string_pattern_mismatch":
             message = f"must match {error['ctx']['pattern']}"
         elif kind == "too_short" and loc == ("agents",):
@@ -523,7 +572,7 @@ def _uses_launcher(command: str | None) -> str | None:
     return command if command in catalog.LAUNCHERS else None
 
 
-def _check(config: ProjectConfig, config_dir: str, lookup: Lookup | None, errors: list[str], warnings: list[str]) -> None:
+def _check(config: ProjectResources, config_dir: str, lookup: Lookup | None, errors: list[str], warnings: list[str]) -> None:
     folders: set[str] = set()
     for index, repo in enumerate(config.repositories):
         where = f"repositories[{index}]"
@@ -535,21 +584,6 @@ def _check(config: ProjectConfig, config_dir: str, lookup: Lookup | None, errors
         if repo.credential and not SECRET_REF.search(repo.credential):
             warnings.append(f"{where}.credential: written in the file; use ${{secret:NAME}}")
 
-    _check_image("workstation", config.workstation, config_dir, lookup, errors)
-    seen_caches: set[str] = set()
-    for index, entry in enumerate(config.workstation.cache):
-        where = f"workstation.cache[{index}]"
-        problem = cache_problem(entry)
-        if problem:
-            errors.append(f"{where}: {problem}")
-            continue
-        normal = posixpath.normpath("/home/runner" + entry[1:] if entry.startswith("~") else entry)
-        if normal in seen_caches:
-            errors.append(f"{where}: {entry!r} is listed twice")
-        seen_caches.add(normal)
-    default_workstation = not (config.workstation.image or config.workstation.dockerfile)
-
-    ports: dict[int, str] = {}
     for name, service in config.services.items():
         where = f"services.{name}"
         if not re.match(NAME_PATTERN, name):
@@ -558,18 +592,11 @@ def _check(config: ProjectConfig, config_dir: str, lookup: Lookup | None, errors
             errors.append(f"{where}: service names are at most {MAX_SERVICE_NAME} characters")
         elif name in RESERVED_SERVICE_NAMES or name.startswith("exradius"):
             errors.append(f"{where}: the name {name!r} is reserved")
-        elif name in folders:
-            errors.append(f"{where}: the name {name!r} is also a repository folder")
         if not (service.image or service.dockerfile):
             errors.append(f"{where}: needs image or dockerfile")
         _check_image(where, service, config_dir, lookup, errors)
         if len(set(service.ports)) != len(service.ports):
             errors.append(f"{where}.ports: ports must be unique")
-        for port in dict.fromkeys(service.ports):
-            if port in ports and ports[port] != name:
-                errors.append(f"{where}.ports: {port} is also a port of service {ports[port]}; "
-                              "services share the run's localhost, so each port is one service's")
-            ports.setdefault(port, name)
         if service.ready is not None and (service.ready.command is None) == (service.ready.tcp is None):
             errors.append(f"{where}.ready: give exactly one of command or tcp")
 
@@ -597,16 +624,45 @@ def _check(config: ProjectConfig, config_dir: str, lookup: Lookup | None, errors
                 continue
             for key, message in catalog.config_errors(item, dict(conn.config or {})):
                 errors.append(f"{where}.config.{key}: {message}")
-            launcher = item.requires
         else:
-            launcher = _uses_launcher(conn.command)
             unpinned = catalog.unpinned_packages(conn.command, list(conn.args or []))
             if unpinned:
                 warnings.append(f"{where}: runs {', '.join(unpinned)} without an exact version, "
                                 "so each session gets its latest release")
-        if launcher and default_workstation:
-            warnings.append(f"{where}: needs {launcher}, which the default workstation image does not have")
+    for slug, agent in config.agents.items():
+        where = f"agents.{slug}"
+        if not re.match(NAME_PATTERN, slug) or len(slug) > 63:
+            errors.append(f"{where}: agent names must match {NAME_PATTERN}")
 
+
+def _check_plan(config: ExecutionPlan, errors: list[str], warnings: list[str]) -> None:
+    seen_caches: set[str] = set()
+    for index, entry in enumerate(config.workstation.cache):
+        where = f"cache[{index}]"
+        problem = cache_problem(entry)
+        if problem:
+            errors.append(f"{where}: {problem}")
+            continue
+        normal = posixpath.normpath("/home/runner" + entry[1:] if entry.startswith("~") else entry)
+        if normal in seen_caches:
+            errors.append(f"{where}: {entry!r} is listed twice")
+        seen_caches.add(normal)
+    folders = {repo.name for repo in config.repositories}
+    ports: dict[int, str] = {}
+    for name, service in config.services.items():
+        if name in folders:
+            errors.append(f"services.{name}: the name {name!r} is also a repository folder")
+        for port in service.ports:
+            if port in ports and ports[port] != name:
+                errors.append(f"services.{name}.ports: {port} is also a port of service {ports[port]}; "
+                              "services share the run's localhost, so each port is one service's")
+            ports[port] = name
+    if not (config.workstation.image or config.workstation.dockerfile):
+        for name, conn in config.connections.items():
+            item = catalog.entry(conn.catalog) if conn.catalog else None
+            launcher = item.requires if item else _uses_launcher(conn.command)
+            if launcher:
+                warnings.append(f"connections.{name}: needs {launcher}, which the default workstation image does not have")
     hosts: set[str] = set()
     for index, entry in enumerate(config.network.allow):
         where = f"network.allow[{index}]"
@@ -619,17 +675,42 @@ def _check(config: ProjectConfig, config_dir: str, lookup: Lookup | None, errors
             errors.append(f"{where}: {entry!r} is listed twice")
         hosts.add(key)
 
+
+def _check_environments(config: ProjectConfig, config_dir: str, lookup: Lookup | None,
+                        errors: list[str], warnings: list[str]) -> None:
     for slug, agent in config.agents.items():
-        where = f"agents.{slug}"
-        if not re.match(NAME_PATTERN, slug) or len(slug) > 63:
-            errors.append(f"{where}: agent names must match {NAME_PATTERN}")
-        seen: set[str] = set()
-        for index, name in enumerate(agent.connections):
-            if name in seen:
-                errors.append(f"{where}.connections[{index}]: {name!r} is listed twice")
-            elif name not in config.connections:
-                errors.append(f"{where}.connections[{index}]: no connection named {name!r}")
-            seen.add(name)
+        if agent.environment not in config.environments:
+            errors.append(f"agents.{slug}.environment: no environment named {agent.environment!r}")
+    for name, image in config.workstations.items():
+        _check_image(f"workstations.{name}", image, config_dir, lookup, errors)
+        if not (image.image or image.dockerfile):
+            errors.append(f"workstations.{name}: needs image or dockerfile")
+    catalogs = {
+        "repositories": ({repo.name for repo in config.repositories}, "repository"),
+        "services": (config.services, "service"),
+        "connections": (config.connections, "connection"),
+    }
+    for name, environment in config.environments.items():
+        prefix = f"environments.{name}"
+        own_errors: list[str] = []
+        for field, (catalog, kind) in catalogs.items():
+            seen: set[str] = set()
+            for index, key in enumerate(getattr(environment, field)):
+                where = f"{prefix}.{field}[{index}]"
+                if key in seen:
+                    own_errors.append(f"{where}: {key!r} is listed twice")
+                elif key not in catalog:
+                    own_errors.append(f"{where}: no {kind} named {key!r}")
+                seen.add(key)
+        if environment.workstation and environment.workstation not in config.workstations:
+            own_errors.append(f"{prefix}.workstation: no workstation named {environment.workstation!r}")
+        if own_errors:
+            errors.extend(own_errors)
+            continue
+        own_warnings: list[str] = []
+        _check_plan(config.for_environment(name), own_errors, own_warnings)
+        errors.extend(f"{prefix}.{error}" for error in own_errors)
+        warnings.extend(f"{prefix}.{warning}" for warning in own_warnings)
 
 
 def load_yaml(text: str) -> Any:
@@ -672,12 +753,14 @@ def parse_config(text: str, *, config_dir: str = "", lookup: Lookup | None = Non
         config = None
     if config is not None:
         _check(config, config_dir, lookup, errors, warnings)
+        if not errors:
+            _check_environments(config, config_dir, lookup, errors, warnings)
         if required and not config.secret_store:
             errors.append("secret_store: required, because the file references secrets ("
                           + ", ".join(required) + ")")
     if config is None or errors:
         return ParseResult(None, errors, warnings, required, store)
-    for item in (config.workstation, *config.services.values()):
+    for item in (*config.workstations.values(), *config.services.values()):
         if item.dockerfile:
             paths = build_paths(config_dir, item)
             item.dockerfile, item.context = paths.dockerfile, paths.context

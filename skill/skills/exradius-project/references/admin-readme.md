@@ -67,17 +67,23 @@ DB_PASSWORD=
 
 ## What a run gets
 
-- Workstation: <image, or "built from docker/workstation.Dockerfile: <languages and tool versions>">.
-- Repositories: <name> (<branch>, push <allowed / not allowed>), ...
-- Services: <name> (<image>), ...
-- Setup: <one line per command and what it prepares>.
-- Agents: `developer` (<what it does, whether it pushes and opens pull requests>), `scout`
-  (investigates and reports, never changes code).
-- Network: besides its model, these repositories and its connections, an agent reaches
-  <the hosts of `network.allow`, with what each is for: `registry.npmjs.org` (adding npm
+Each agent runs in the environment it names, and a run gets only what that environment
+selects. <Repeat the first six lines per environment when the file has several; an
+environment that selects nothing is one line: "`<name>`: no repositories, services or
+setup; the agent's own tools only".>
+
+- Environment `<name>`, used by: `developer` (<what it does, whether it pushes and opens
+  pull requests>), `scout` (investigates and reports, never changes code).
+- Workstation: <image, or "built from docker/workstation.Dockerfile: <languages and tool versions>", or "Exradius's default image">.
+- Repositories: <name> (<branch>, push <allowed / not allowed>), ... <or: none>
+- Services: <name> (<image>), ... <or: none>
+- Connections: <name> (<what the agent uses it for>), ... <or: none>
+- Setup: <one line per command and what it prepares> <or: none>.
+- Network: besides its model, the selected repositories and connections, an agent reaches
+  <the hosts of the environment's `network.allow`, with what each is for: `registry.npmjs.org` (adding npm
   dependencies), ...> <or: nothing else>. Setup reaches any public host. A refused host
   shows on the task page's Network tab.
-- Resources: `resources.memory` is `<N>g`: each run needs a cluster node with that much
+- Resources: `environments.<name>.resources.memory` is `<N>g`: each run needs a cluster node with that much
   memory free (it waits as "waiting for cluster capacity" until one has), and the
   workstation is killed if it goes over it
   (<the heaviest step and its measured peak>)<; services: <name> `<N>m`, ...>. Disk:
@@ -86,7 +92,8 @@ DB_PASSWORD=
 - Caches: <the package managers' stores, e.g. the pnpm store and uv's cache> are kept
   between runs on the project's volume in the cluster (the PersistentVolumeClaim
   `exradius-project-<slug>` in the runs' namespace, about <N> GB after the first run),
-  shared by the project's runs and never cleaned by Exradius. Deleting the project deletes
+  kept apart per environment, shared by the runs of one environment and never cleaned by
+  Exradius. Deleting the project deletes
   them; nothing else is lost when they are gone, the next run downloads again.
 
 ## Maintaining it
@@ -112,9 +119,9 @@ developers check it locally with the `exradius-project` Claude Code skill
 | Third-party API keys the tests need | as the provider issues them | name the provider's page; prefer a sandbox or test-mode key |
 
 Values that are not secret (a test-only `SECRET_KEY`, user names, `NODE_ENV`, URLs of
-services in the run) go into `env` as plain text, not into the store.
+services in the run) go into an environment's `env` as plain text, not into the store.
 
 A token is described by what it must be able to do, as narrowly as the project needs:
 the admin creates it, and a token with more access than the row says is a risk nobody
 asked for. Repository credentials and connection tokens never enter a run (the egress
-proxy adds them outside it); keys referenced in `env` and in a service's `env` do.
+proxy adds them outside it); keys referenced in an environment's `env` and in a selected service's `env` do.

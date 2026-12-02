@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import socket
+import subprocess
 import sys
 import threading
 import types
@@ -23,6 +24,8 @@ import pytest
 import yaml
 from pydantic import BaseModel
 
+from tests.config_factory import compose_config
+from tests.config_factory import compose_config
 from exradius import catalog, network
 from exradius.schemas.project_config import ProjectConfig, parse_config
 
@@ -49,27 +52,18 @@ def script_validate(check, text: str):
 # -- the schema ------------------------------------------------------------------------------
 
 SINK_A = """\
-version: 1
+version: 2
 project:
   slug: sink
   name: Kitchen sink
   description: Every key of every model.
 secret_store: main
-resources:
-  memory: 6g
 repositories:
   - name: app
     url: https://github.com/acme/app.git
     branch: main
     credential: ${secret:APP_TOKEN}
     push: true
-workstation:
-  dockerfile: docker/Dockerfile
-  context: .
-  setup:
-    - npm ci
-  cache:
-    - ~/.npm
 services:
   postgres:
     image: postgres:16
@@ -86,15 +80,8 @@ services:
     ports: [9200]
     ready:
       tcp: 9200
-env:
-  NODE_ENV: test
-  API_KEY: ${secret:API_KEY}
 notes: |
   npm test runs the tests.
-network:
-  allow:
-    - registry.npmjs.org
-    - "*.pythonhosted.org"
 connections:
   github:
     catalog: github
@@ -120,20 +107,59 @@ agents:
     identity:
       name: Dev Bot
       email: dev@example.com
-    connections: [github, docs, tracker]
+    environment: dev
+workstations:
+  default:
+    dockerfile: docker/Dockerfile
+    context: .
+environments:
+  dev:
+    env:
+      NODE_ENV: test
+      API_KEY: ${secret:API_KEY}
+    resources:
+      memory: 6g
+    network:
+      allow:
+      - registry.npmjs.org
+      - '*.pythonhosted.org'
+    setup:
+    - npm ci
+    cache:
+    - ~/.npm
+    workstation: default
+    repositories:
+    - app
+    services:
+    - postgres
+    - search
+    connections:
+    - github
+    - docs
+    - tracker
 """
 
 SINK_B = """\
-version: 1
+version: 2
 project:
   slug: sink-b
-workstation:
-  image: ubuntu:24.04
 agents:
-  dev: {}
+  dev:
+    environment: dev
+workstations:
+  default:
+    image: ubuntu:24.04
+environments:
+  dev:
+    workstation: default
+    connections: []
 """
 
-SINKS = (SINK_A, SINK_B)
+from tests.test_environments import CONFIG as ENVIRONMENT_CONFIG
+
+SINK_C = ENVIRONMENT_CONFIG.replace("dockerfile: docker/Dockerfile", "dockerfile: docker/Dockerfile\n    context: docker").replace(
+    "services:\n  db:", "  lightweight: {image: ubuntu:24.04}\nservices:\n  db:")
+SINKS = (SINK_A, SINK_B, SINK_C)
 
 
 def _models(annotation) -> list[type[BaseModel]]:
@@ -192,7 +218,7 @@ def test_the_kitchen_sink_uses_every_key_of_every_model():
     assert not missing, f"add these keys to the kitchen sink (and to the script's validator): {missing}"
 
 
-@pytest.mark.parametrize("sink", SINKS, ids=["a", "b"])
+@pytest.mark.parametrize("sink", SINKS, ids=["a", "b", "c"])
 def test_the_kitchen_sink_passes_both_validators(check, sink):
     backend = parse_config(sink)
     assert backend.errors == []
@@ -203,23 +229,17 @@ def test_the_kitchen_sink_passes_both_validators(check, sink):
 
 
 BASE = {
-    "version": 1,
+    "version": 2,
     "project": {"slug": "demo"},
     "secret_store": "main",
     "services": {"redis": {"image": "redis:7", "ports": [6379]}},
-    "env": {"TOKEN": "${secret:TOKEN}"},
-    "agents": {"dev": {}},
+    "environments": {"dev": {"services": ["redis"], "env": {"TOKEN": "${secret:TOKEN}"}}},
+    "agents": {"dev": {"environment": "dev"}},
 }
 
 
 def _text(**changes) -> str:
-    raw = json.loads(json.dumps(BASE))
-    for key, value in changes.items():
-        if value is None:
-            raw.pop(key, None)
-        else:
-            raw[key] = value
-    return yaml.safe_dump(raw, default_flow_style=False, sort_keys=False)
+    return compose_config(yaml.safe_dump(BASE, sort_keys=False), yaml.safe_dump(changes, sort_keys=False))
 
 
 ALLOW_CASES = [
@@ -246,9 +266,9 @@ INVALID = {
     "memory too small": _text(resources={"memory": "1m"}),
     "memory not a size": _text(resources={"memory": "lots"}),
     "service memory bad": _text(services={"redis": {"image": "redis:7", "memory": "2x"}}),
-    "unknown catalog entry": _text(connections={"x": {"catalog": "nope"}}, agents={"dev": {"connections": ["x"]}}),
+    "unknown catalog entry": _text(connections={"x": {"catalog": "nope"}}, agents={"dev": {"environment": "dev"}}),
     "missing catalog key": _text(connections={"x": {"catalog": "slack", "config": {"bot_token": "t"}}}),
-    "agent lists unknown connection": _text(agents={"dev": {"connections": ["ghost"]}}),
+    "environment lists unknown connection": _text(environments={"dev": {"connections": ["ghost"]}}),
 }
 for _index, _entry in enumerate(ALLOW_CASES):
     INVALID[f"allow {_entry!r}"] = _text(network={"allow": [_entry]})
@@ -261,8 +281,8 @@ def test_both_validators_agree(check, name):
     _config, errors, _required = script_validate(check, text)
     assert bool(backend.errors) == bool(errors), (backend.errors, errors)
     if name.startswith("allow ") or name == "duplicate allow entry":
-        ours = [e for e in errors if e.startswith("network.")]
-        theirs = [e for e in backend.errors if e.startswith("network.")]
+        ours = [e for e in errors if e.startswith("environments.dev.network.")]
+        theirs = [e for e in backend.errors if e.startswith("environments.dev.network.")]
         assert ours == theirs
 
 
@@ -313,49 +333,89 @@ HOSTS_CONFIGS = {
     "sink": SINK_A,
     "none": SINK_B,
     "connections": """\
-version: 1
-project: {slug: hosts}
+version: 2
+project:
+  slug: hosts
 secret_store: main
-network:
-  allow: [registry.npmjs.org, PyPI.org, "*.example.org"]
 connections:
   gitlab:
     catalog: gitlab
-    config: {token: "${secret:GL}"}
+    config:
+      token: ${secret:GL}
   gitlab-own:
     catalog: gitlab
-    config: {token: "${secret:GL}", api_url: "https://git.acme.io/api/v4"}
+    config:
+      token: ${secret:GL}
+      api_url: https://git.acme.io/api/v4
   gitlab-secret-url:
     catalog: gitlab
-    config: {token: t, api_url: "${secret:GL_URL}"}
+    config:
+      token: t
+      api_url: ${secret:GL_URL}
   jira:
     catalog: jira
-    config: {url: "https://acme.atlassian.net", username: u, api_token: "${secret:J}"}
+    config:
+      url: https://acme.atlassian.net
+      username: u
+      api_token: ${secret:J}
   sentry:
     catalog: sentry
-    config: {token: "${secret:S}"}
+    config:
+      token: ${secret:S}
   linear-plain:
     catalog: linear
-    config: {api_key: written-in-the-file}
+    config:
+      api_key: written-in-the-file
   linear:
     catalog: linear
-    config: {api_key: "${secret:L}"}
+    config:
+      api_key: ${secret:L}
   plain-http:
     url: https://mcp.plain.dev/mcp
-    headers: {X-Team: core}
+    headers:
+      X-Team: core
   secret-http:
     url: https://mcp.secret.dev/mcp
-    headers: {Authorization: "Bearer ${secret:H}"}
+    headers:
+      Authorization: Bearer ${secret:H}
   unused:
     catalog: playwright
   local:
     command: python3
-    args: [-m, server]
+    args:
+    - -m
+    - server
 agents:
   dev:
-    connections: [plain-http, gitlab, jira, sentry, linear-plain, linear]
+    environment: dev
   ops:
-    connections: [gitlab-own, gitlab-secret-url, secret-http, local, jira]
+    environment: ops
+environments:
+  dev:
+    network:
+      allow:
+      - registry.npmjs.org
+      - PyPI.org
+      - '*.example.org'
+    connections:
+    - plain-http
+    - gitlab
+    - jira
+    - sentry
+    - linear-plain
+    - linear
+  ops:
+    network:
+      allow:
+      - registry.npmjs.org
+      - PyPI.org
+      - '*.example.org'
+    connections:
+    - gitlab-own
+    - gitlab-secret-url
+    - secret-http
+    - local
+    - jira
 """,
 }
 
@@ -368,7 +428,8 @@ def test_the_agent_phase_hosts_match_the_backends(check, name, install):
     assert backend.errors == [], backend.errors
     config, errors, _required = script_validate(check, text)
     assert errors == []
-    assert check.allowed_hosts(config, list(install)) == network.allowed_hosts(backend.config, None, install)
+    for name, plan in config.environments.items():
+        assert check.allowed_hosts(plan, list(install)) == network.allowed_hosts(backend.config.for_environment(name), None, install)
 
 
 # -- the egress proxy --------------------------------------------------------------------------
@@ -654,7 +715,7 @@ def test_log_path_and_pruning(check):
 
 def test_default_cache_dir(check, tmp_path):
     config = tmp_path / "exradius.yaml"
-    config.write_text("version: 1\n")
+    config.write_text("version: 2\n")
     assert check.default_cache_dir(str(config), "demo", "/base") == ("/base/demo", False)
     (tmp_path / ".exradius-cache").mkdir()
     assert check.default_cache_dir(str(config), "demo", "/base") == (str(tmp_path / ".exradius-cache"), True)
@@ -683,7 +744,7 @@ def test_run_and_run_file_keep_their_order(check, tmp_path):
 def test_guess_slug(check, tmp_path):
     config = tmp_path / "My Config" / "exradius.yaml"
     config.parent.mkdir()
-    config.write_text("version: 1\nproject:\n  slug: demo\n")
+    config.write_text("version: 2\nproject:\n  slug: demo\n")
     assert check.guess_slug(str(config)) == "demo"
     config.write_text("not: [valid\n")
     assert check.guess_slug(str(config)) == "my-config"
@@ -695,3 +756,271 @@ def test_a_refused_local_port_is_not_a_tool_ignoring_the_proxy(check):
     assert check.LOCAL_TARGET.search(refused)
     assert check.LOCAL_TARGET.search("connect ECONNREFUSED 127.0.0.1:5432")
     assert not check.LOCAL_TARGET.search("curl: (6) Could not resolve host: jellyfin.org")
+
+
+def test_version_two_local_plans_match_backend_selection(check):
+    raw = yaml.safe_load(SINK_C)
+    local, errors, _, _ = check.validate(raw, config_dir=".exradius")
+    assert errors == []
+    backend = parse_config(SINK_C, config_dir=".exradius").config
+    for name, plan in local.environments.items():
+        expected = backend.for_environment(name)
+        assert [repo["name"] for repo in plan.repositories] == [repo.name for repo in expected.repositories]
+        assert set(plan.services) == set(expected.services)
+        assert set(plan.connections) == set(expected.connections)
+        assert plan.required_keys == expected.secret_names()
+        assert plan.workstation["dockerfile"] == expected.workstation.dockerfile
+        assert plan.workstation["setup"] == expected.workstation.setup
+
+
+@pytest.mark.parametrize("field", ["repositories", "services", "connections", "workstation", "setup", "cache", "env", "resources", "network"])
+def test_version_two_rejects_invalid_environment_fields_in_both_validators(check, field):
+    raw = yaml.safe_load(SINK_C)
+    raw["environments"]["empty"][field] = True
+    assert parse_config(yaml.safe_dump(raw)).config is None
+    assert check.validate(raw)[0] is None
+
+
+def test_project_validator_rejects_previous_format(check):
+    raw = {"version": 1, "project": {"slug": "old"}, "agents": {"dev": {"connections": []}}}
+    config, errors, _, _ = check.validate(raw)
+    assert config is None
+    assert "version: must be 2" in errors
+    assert "environments: required" in errors
+
+
+
+def test_launcher_warnings_use_the_selected_workstation(check):
+    raw = {
+        "version": 2, "project": {"slug": "tools"},
+        "workstations": {"node": {"image": "node:24"}},
+        "connections": {"docs": {"command": "npx", "args": ["-y", "docs-mcp@1.0.0"]}},
+        "environments": {"tools": {"workstation": "node", "connections": ["docs"]}},
+        "agents": {"assistant": {"environment": "tools"}},
+    }
+    _, errors, warnings, _ = check.validate(raw)
+    assert errors == []
+    assert warnings == parse_config(yaml.safe_dump(raw)).warnings == []
+    raw["environments"]["tools"].pop("workstation")
+    _, errors, warnings, _ = check.validate(raw)
+    assert errors == []
+    assert warnings == parse_config(yaml.safe_dump(raw)).warnings
+    assert len(warnings) == 1
+
+
+# -- version 2: the same verdict, the same words, each error once --------------------------------
+
+V2 = """\
+version: 2
+project: {slug: p}
+secret_store: s
+repositories:
+  - {name: app, url: https://example.com/app.git, credential: "${secret:T}", push: true}
+  - {name: lib, url: https://example.com/lib.git}
+workstations:
+  dev: {image: node:24}
+services:
+  db: {image: postgres:16, ports: [5432], env: {P: "${secret:DB}"}}
+  db2: {image: postgres:16, ports: [5432]}
+connections:
+  github: {catalog: github, config: {token: "${secret:T}"}}
+environments:
+  dev:
+    repositories: [app]
+    workstation: dev
+    services: [db]
+    connections: [github]
+    setup: [make deps]
+    cache: [~/.npm]
+    env: {A: b}
+    resources: {memory: 2g}
+    network: {allow: [pypi.org]}
+  empty: {}
+agents:
+  dev: {environment: dev}
+  bot: {environment: empty}
+"""
+
+
+def _v2(change) -> str:
+    raw = yaml.safe_load(V2)
+    change(raw)
+    return yaml.safe_dump(raw, sort_keys=False)
+
+
+def _put(*path_and_value):
+    *path, value = path_and_value
+
+    def change(raw):
+        for key in path[:-1]:
+            raw = raw[key]
+        raw[path[-1]] = value
+    return change
+
+
+def _drop(*path):
+    def change(raw):
+        for key in path[:-1]:
+            raw = raw[key]
+        del raw[path[-1]]
+    return change
+
+
+V2_SAME = {
+    "unchanged": lambda raw: None,
+    "a root workstation": _put("workstation", {"image": "x"}),
+    "a root env": _put("env", {"A": "b"}),
+    "a root resources": _put("resources", {"memory": "2g"}),
+    "a root network": _put("network", {"allow": []}),
+    "connections on an agent": _put("agents", "dev", "connections", ["github"]),
+    "an agent without an environment": _drop("agents", "dev", "environment"),
+    "an agent in an unknown environment": _put("agents", "dev", "environment", "ghost"),
+    "an agent's environment is not a name": _put("agents", "dev", "environment", "Bad_Name"),
+    "no environments": _drop("environments"),
+    "environments is a list": _put("environments", []),
+    "an environment is null": _put("environments", "empty", None),
+    "an environment's name": _put("environments", "Bad", {}),
+    "an unknown environment key": _put("environments", "empty", "bogus", 1),
+    "an unknown repository": _put("environments", "empty", "repositories", ["ghost"]),
+    "a repository twice": _put("environments", "empty", "repositories", ["app", "app"]),
+    "an unknown service": _put("environments", "empty", "services", ["ghost"]),
+    "a service twice": _put("environments", "empty", "services", ["db", "db"]),
+    "a connection twice": _put("environments", "empty", "connections", ["github", "github"]),
+    "an unknown workstation": _put("environments", "empty", "workstation", "ghost"),
+    "a workstation that is a number": _put("environments", "empty", "workstation", 1),
+    "a selection that is null": _put("environments", "empty", "repositories", None),
+    "a selection that is a string": _put("environments", "empty", "services", "db"),
+    "two selected services on one port": _put("environments", "empty", "services", ["db", "db2"]),
+    "one port in two environments": _put("environments", "empty", "services", ["db2"]),
+    "a service named like an unselected repository": _put("services", "lib", {"image": "x"}),
+    "a selected service named like a selected repository": lambda raw: (
+        raw["services"].update(app={"image": "x"}), raw["environments"]["dev"]["services"].append("app")),
+    "a service named like another environment's repository": lambda raw: (
+        raw["services"].update(app={"image": "x"}), raw["environments"]["empty"].update(services=["app"])),
+    "a workstation with image and dockerfile": _put("workstations", "dev", {"image": "x", "dockerfile": "d"}),
+    "a workstation with neither": _put("workstations", "dev", {}),
+    "setup on a workstation": _put("workstations", "dev", {"image": "x", "setup": ["a"]}),
+    "cache on a workstation": _put("workstations", "dev", {"image": "x", "cache": ["~/.npm"]}),
+    "a context without a dockerfile": _put("workstations", "dev", {"image": "x", "context": "d"}),
+    "a dockerfile outside the repository": _put("workstations", "dev", {"dockerfile": "../d"}),
+    "a workstation's name": _put("workstations", "Bad", {"image": "x"}),
+    "a workstation nothing selects": _put("workstations", "other", {"image": "y"}),
+    "a secret in setup": _put("environments", "dev", "setup", ["${secret:X}"]),
+    "a secret in a cache path": _put("environments", "dev", "cache", ["~/${secret:X}"]),
+    "a secret in network.allow": _put("environments", "dev", "network", {"allow": ["${secret:X}"]}),
+    "a secret in a workstation image": _put("workstations", "dev", "image", "${secret:X}"),
+    "a malformed secret in env": _put("environments", "dev", "env", {"A": "${secret:}"}),
+    "a secret in an environment's env": _put("environments", "empty", "env", {"A": "${secret:NEW}"}),
+    "no store for the secrets": _drop("secret_store"),
+    "a store that is not a name": _put("secret_store", "Bad"),
+    "a boolean in env": _put("environments", "dev", "env", {"A": True}),
+    "a number in env": _put("environments", "dev", "env", {"A": 1}),
+    "an env key that is not a name": _put("environments", "dev", "env", {"1A": "x"}),
+    "an unknown resources key": _put("environments", "dev", "resources", {"cpu": "1"}),
+    "version 1": _put("version", 1),
+    "version as a string": _put("version", "2"),
+    "version as a boolean": _put("version", True),
+    "no version": _drop("version"),
+    "no agents": _drop("agents"),
+    "an agent's slug": _put("agents", "Bad", {"environment": "dev"}),
+    "a service's name": _put("services", "Bad", {"image": "x"}),
+    "a service name over 55 characters": _put("services", "a" * 64, {"image": "x"}),
+    "a broken service nothing selects": _put("services", "spare", {}),
+    "a broken connection nothing selects": _put("connections", "spare", {"catalog": "nope"}),
+    "the reserved connection name": _put("connections", "exradius", {"catalog": "fetch"}),
+    "a launcher nothing selects": _put("connections", "spare", {"command": "npx", "args": ["-y", "x@1.0.0"]}),
+    "a launcher in the default image": lambda raw: (
+        raw["connections"].update(spare={"command": "npx", "args": ["-y", "x@1.0.0"]}),
+        raw["environments"]["empty"].update(connections=["spare"])),
+    "an unpinned launcher in two environments": lambda raw: (
+        raw["connections"].update(spare={"command": "npx", "args": ["-y", "x"]}),
+        raw["environments"]["empty"].update(connections=["spare"]),
+        raw["environments"]["dev"]["connections"].append("spare")),
+    "a repository twice in the file": lambda raw: raw["repositories"].append({"name": "app", "url": "https://x"}),
+    "push without a credential": lambda raw: raw["repositories"][1].update(push=True),
+    "a credential written in the file": lambda raw: raw["repositories"][1].update(credential="abc"),
+    "a host twice in network.allow": _put("environments", "dev", "network", {"allow": ["pypi.org", "pypi.org"]}),
+}
+"""Cases in which the script reports exactly what Exradius does: the errors, the warnings
+and the required keys. An entry that starts to differ is a rule one side does not have."""
+
+V2_VERDICT = {
+    "environments is empty": lambda raw: (raw.update(environments={})),
+    "a cache inside /work": _put("environments", "dev", "cache", ["/work/x"]),
+    "a cache listed twice": _put("environments", "dev", "cache", ["~/.npm", "/home/runner/.npm"]),
+    "a relative cache": _put("environments", "dev", "cache", ["x"]),
+    "an empty setup command": _put("environments", "dev", "setup", [""]),
+    "another runtime": _put("agents", "bot", "runtime", "x"),
+}
+"""Cases both refuse, in their own words (the path is the same)."""
+
+
+@pytest.mark.parametrize("name", list(V2_SAME))
+def test_version_two_reports_what_the_backend_reports(check, name):
+    text = _v2(V2_SAME[name])
+    backend = parse_config(text)
+    _config, errors, warnings, required = check.validate(check.load_yaml(text))
+    assert sorted(errors) == sorted(backend.errors)
+    assert sorted(warnings) == sorted(backend.warnings)
+    assert required == backend.required_keys
+
+
+@pytest.mark.parametrize("name", list(V2_VERDICT))
+def test_version_two_refuses_what_the_backend_refuses(check, name):
+    text = _v2(V2_VERDICT[name])
+    backend = parse_config(text)
+    config, errors, _warnings, _required = check.validate(check.load_yaml(text))
+    assert backend.config is None and config is None
+    assert [e.split(":")[0] for e in errors] == [e.split(":")[0] for e in backend.errors]
+
+
+def test_version_two_accepts_minimal_environments(check):
+    """No repositories, no workstation, no services, no setup: tools alone, or nothing."""
+    text = """\
+version: 2
+project: {slug: tools}
+connections:
+  tracker: {url: https://mcp.example.com/mcp}
+environments:
+  tools: {connections: [tracker]}
+  bare: {}
+agents:
+  triager: {environment: tools}
+  thinker: {environment: bare}
+"""
+    config, errors, warnings, required = check.validate(check.load_yaml(text))
+    backend = parse_config(text)
+    assert errors == backend.errors == [] and warnings == backend.warnings == [] and required == []
+    for name, plan in config.environments.items():
+        expected = backend.config.for_environment(name)
+        assert plan.environment == name
+        assert plan.repositories == [] and plan.services == {} and plan.workstation["setup"] == []
+        assert list(plan.connections) == list(expected.connections)
+        assert check.allowed_hosts(plan) == network.allowed_hosts(expected, None, ())
+    assert config.agent_connections == {"triager": ["tracker"], "thinker": []}
+
+
+def _check_cli(tmp_path: Path, text: str, *args: str) -> subprocess.CompletedProcess:
+    (tmp_path / "exradius.yaml").write_text(text)
+    return subprocess.run([sys.executable, str(SCRIPT), "--validate", "--log", str(tmp_path / "check.log"),
+                           *args, str(tmp_path)], capture_output=True, text=True)
+
+
+def test_validate_reads_every_environment_and_names_one(check, tmp_path):
+    done = _check_cli(tmp_path, V2)
+    assert done.returncode == 0, done.stdout
+    assert ("environment dev: agents dev; repositories app; services db; connections github; "
+            "required keys DB, T; the agent phase may reach pypi.org") in done.stdout
+    assert ("environment empty: agents bot; repositories none; services none; connections none; "
+            "required keys none; the agent phase may reach no host from the file") in done.stdout
+    one = _check_cli(tmp_path, V2, "--environment", "empty")
+    assert one.returncode == 0, one.stdout
+    assert "environment: empty" in one.stdout and "required keys: none" in one.stdout and "agents: bot" in one.stdout
+    missing = _check_cli(tmp_path, V2, "--environment", "ghost")
+    assert missing.returncode == 1 and "no environment named 'ghost' (the file has: dev, empty)" in missing.stdout
+    old = _check_cli(tmp_path, "version: 1\nproject: {slug: p}\nworkstation: {image: x}\nagents: {dev: {}}\n")
+    assert old.returncode == 1
+    for error in ("version: must be 2", "workstation: unknown key", "environments: required",
+                  "agents.dev.environment: required"):
+        assert "error: " + error in old.stdout, error
+

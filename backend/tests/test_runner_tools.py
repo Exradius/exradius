@@ -206,11 +206,13 @@ def test_claude_code_options_append_the_system_prompt(tmp_path):
     run_spec = RunSpec(run_id="r", working_dir=tmp_path, state_dir=tmp_path, prompt=build_task_message(spec()),
                        connections=[], env={}, system_prompt=build_system_prompt(spec()))
     options = ClaudeCodeRuntime().options(run_spec)
-    assert options.system_prompt == {
-        "type": "preset", "preset": "claude_code", "append": OPERATING_RULES + "\n\nYou are a careful engineer.",
-    }
+    # As a file: on the command line a `pkill -f` pattern from the notes would match the CLI.
+    assert options.system_prompt == {"type": "preset", "preset": "claude_code"}
+    prompt_file = tmp_path / "claude" / "exradius-system-prompt.md"
+    assert options.extra_args == {"append-system-prompt-file": str(prompt_file)}
+    assert prompt_file.read_text() == OPERATING_RULES + "\n\nYou are a careful engineer."
     resumed = ClaudeCodeRuntime().options(run_spec, resume="sess-1")
-    assert resumed.system_prompt == options.system_prompt and resumed.resume == "sess-1"
+    assert resumed.extra_args == options.extra_args and resumed.resume == "sess-1"
 
 
 def test_resume_message():

@@ -89,10 +89,10 @@ def some(names, limit=15):
 GROUPS = OrderedDict([
     ("named", ("Named by the config", "setup, notes, roles and check/start-app.sh name these")),
     ("versions", ("Tool versions", "the workstation Dockerfile or image, setup")),
-    ("managers", ("Package managers and workspaces", "setup, workstation.cache, network.allow, notes")),
+    ("managers", ("Package managers and workspaces", "environment setup, cache, network.allow, notes")),
     ("registries", ("Registries", "network.allow, secret names, the README; content not shown")),
-    ("services", ("Services and images", "services, the Dockerfile's system packages, env")),
-    ("env", ("Environment", "env, ${secret:...} names, the README's keys; names only")),
+    ("services", ("Services and images", "services and their selection, the Dockerfile's system packages, env")),
+    ("env", ("Variables", "the environments' env, ${secret:...} names, the README's keys; names only")),
     ("ci", ("CI", "setup, the commands in notes, services, tool versions")),
     ("commands", ("Scripts and task runners", "setup, notes")),
     ("guide", ("The team's guide and delivery", "notes, roles; a question when it restricts agents")),
@@ -429,11 +429,14 @@ def mentions(raw, config_file_dir):
     """``[(where, [folders the command changes to], text)]`` from setup, notes, roles and
     the start script."""
     out = []
-    workstation = raw.get("workstation") if isinstance(raw.get("workstation"), dict) else {}
-    setup = workstation.get("setup") if isinstance(workstation.get("setup"), list) else []
-    for index, command in enumerate(setup):
-        if isinstance(command, str):
-            out.append(("setup[%d]" % index, True, command))
+    environments = raw.get("environments") if isinstance(raw.get("environments"), dict) else {}
+    for name, environment in environments.items():
+        if not isinstance(environment, dict):
+            continue
+        setup = environment.get("setup") if isinstance(environment.get("setup"), list) else []
+        for index, command in enumerate(setup):
+            if isinstance(command, str):
+                out.append(("environments.%s.setup[%d]" % (name, index), True, command))
     if isinstance(raw.get("notes"), str):
         out.append(("notes", False, raw["notes"]))
     agents = raw.get("agents") if isinstance(raw.get("agents"), dict) else {}
@@ -539,9 +542,9 @@ def examine(check, repo, status, path, stat, config_env, config_services):
             return some(["%s (%s)" % (n, note) if n in config_env else n for n in names], 40)
 
         if gained:
-            repo.add("env", "%s: added %s" % (path, mark(gained, "already in the config's env")))
+            repo.add("env", "%s: added %s" % (path, mark(gained, "already in its environments' env")))
         if lost:
-            repo.add("env", "%s: removed %s" % (path, mark(lost, "still in the config's env")))
+            repo.add("env", "%s: removed %s" % (path, mark(lost, "still in its environments' env")))
         return
     if is_compose(base):
         before = compose_services(check, old) if old is not None else {}
@@ -646,11 +649,24 @@ def compare(check, repo, raw, named, config_dir):
     if not changed:
         return
 
-    env = raw.get("env") if isinstance(raw.get("env"), dict) else {}
+    # What the config gives this code: the env and the services of the environments that
+    # select the repository. A service none of them selects is defined but not next to it.
+    environments = raw.get("environments") if isinstance(raw.get("environments"), dict) else {}
+    env = {}
+    selected = []
+    for environment in environments.values():
+        if not isinstance(environment, dict):
+            continue
+        if repo.name in (environment.get("repositories") if isinstance(environment.get("repositories"), list) else []):
+            if isinstance(environment.get("env"), dict):
+                env.update(environment["env"])
+            if isinstance(environment.get("services"), list):
+                selected += [name for name in environment["services"] if isinstance(name, str)]
     services = OrderedDict()
     for name, body in (raw.get("services") if isinstance(raw.get("services"), dict) else {}).items():
         body = body if isinstance(body, dict) else {}
-        services[str(name)] = body.get("image") if isinstance(body.get("image"), str) else "built from a Dockerfile"
+        services[str(name)] = (body.get("image") if isinstance(body.get("image"), str) else "built from a Dockerfile") + (
+            "" if name in selected else ", which no environment with this repository selects")
     for path, status in changed.items():
         examine(check, repo, status, path, stats.get(path, (0, 0)), env, services)
 

@@ -104,13 +104,15 @@ def test_artifact_migration_preserves_existing_deliveries(tmp_path):
 
 
 STORE_CONFIG = """\
-version: 1
+version: 2
 project: {slug: %s}
 secret_store: %s
-env:
-  DB: ${secret:DB_PASSWORD}
+environments:
+  dev:
+    env:
+      DB: ${secret:DB_PASSWORD}
 agents:
-  dev: {}
+  dev: {environment: dev}
 """
 
 
@@ -149,7 +151,16 @@ def test_0009_allows_each_project_for_the_store_its_config_names(tmp_path):
         first = _project(engine, tmp_path, "first", STORE_CONFIG % ("first", "billing"))
         second = _project(engine, tmp_path, "second", STORE_CONFIG % ("second", "billing"))
         _project(engine, tmp_path, "ghost", STORE_CONFIG % ("ghost", "nowhere"))  # names no store that exists
-        _project(engine, tmp_path, "plain", "version: 1\nproject: {slug: plain}\nagents:\n  dev: {}\n")
+        _project(engine, tmp_path, "plain", """\
+version: 2
+project: {slug: plain}
+agents:
+  dev:
+    environment: dev
+environments:
+  dev:
+    connections: []
+""")
         _project(engine, tmp_path, "unread", None)  # never read: no snapshot
 
         command.upgrade(config, "head")

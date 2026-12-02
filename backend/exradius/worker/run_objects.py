@@ -15,12 +15,13 @@ repository to the proxy's git route.
 from __future__ import annotations
 
 import base64
+import hashlib
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
 from exradius.resolve import StoreValues, exported_secrets, repo_specs, substitute
-from exradius.schemas.project_config import SECRET_REF, ProjectConfig, ServiceDef, memory_bytes
+from exradius.schemas.project_config import SECRET_REF, ExecutionPlan, ServiceDef, memory_bytes
 from exradius.worker import git_identity
 from exradius.worker.caches import cache_specs
 from exradius.worker.kube import API_VERSION
@@ -42,7 +43,11 @@ def parse_name(name: str) -> tuple[str, uuid.UUID] | None:
     for purpose, prefix in PREFIXES.items():
         if name.startswith(prefix):
             try:
-                return purpose, uuid.UUID(name.removeprefix(prefix))
+                value = name.removeprefix(prefix)
+                if purpose == "verify" and len(value) == 47 and value[36] == "-":
+                    int(value[37:], 16)
+                    value = value[:36]
+                return purpose, uuid.UUID(value)
             except ValueError:
                 return None
     return None
@@ -98,7 +103,7 @@ class _Env:
         return {"name": name, "secretKey": key}
 
 
-def project_env(config: ProjectConfig, secrets: StoreValues, data: dict[str, str], *,
+def project_env(config: ExecutionPlan, secrets: StoreValues, data: dict[str, str], *,
                 drop: frozenset[str] = frozenset()) -> list[dict[str, str]]:
     """The project's ``env`` in file order after the secrets its services export (as
     ``resolve.workstation_environment``), less ``drop`` and command-line git config."""
@@ -120,12 +125,15 @@ def _metadata(name: str, namespace: str, purpose: str, project: str | None, task
     return metadata
 
 
-def _workstation(config: ProjectConfig, image: str, env: list[dict[str, str]]) -> dict[str, Any]:
+def _workstation(config: ExecutionPlan, image: str, env: list[dict[str, str]]) -> dict[str, Any]:
     workstation: dict[str, Any] = {"image": image, "setup": list(config.workstation.setup), "env": env}
     if config.resources.memory:
         workstation["memory"] = quantity(config.resources.memory)
     if config.workstation.cache:
         workstation["caches"] = cache_specs(config.workstation.cache)
+        scope = hashlib.sha256(config.environment_name.encode()).hexdigest()[:12]
+        for cache in workstation["caches"]:
+            cache["name"] = f"env-{scope}-{cache['name']}"[:100]
     return workstation
 
 
@@ -137,7 +145,7 @@ def service_ready(service: ServiceDef, healthcheck: list[str] | None) -> dict[st
     return ready_from_healthcheck(healthcheck)
 
 
-def _services(config: ProjectConfig, secrets: StoreValues, data: dict[str, str], images: dict[str, str],
+def _services(config: ExecutionPlan, secrets: StoreValues, data: dict[str, str], images: dict[str, str],
               healthchecks: dict[str, list[str] | None]) -> list[dict[str, Any]]:
     """The services in file order: env values holding a secret go to the Secret as
     ``service.<name>.<KEY>``; built images by their tag."""
@@ -161,7 +169,7 @@ def _services(config: ProjectConfig, secrets: StoreValues, data: dict[str, str],
     return services
 
 
-def _repositories(config: ProjectConfig) -> list[dict[str, Any]]:
+def _repositories(config: ExecutionPlan) -> list[dict[str, Any]]:
     """The repositories, without credentials: clones go through the egress proxy."""
     repos = []
     for repo in config.repositories:
@@ -184,7 +192,7 @@ def task_run(
     namespace: str,
     task_id: str,
     project: str,
-    config: ProjectConfig,
+    config: ExecutionPlan,
     secrets: StoreValues,
     runtime: str,
     runtime_image: str,
@@ -230,7 +238,7 @@ def verify_run(
     verification_id: uuid.UUID,
     namespace: str,
     project: str,
-    config: ProjectConfig,
+    config: ExecutionPlan,
     secrets: StoreValues,
     runtime: str,
     runtime_image: str,
@@ -242,6 +250,8 @@ def verify_run(
     """The Run of a verification: the same pod as a task's, whose runner lists the tools of
     every connection an agent uses (docs/kubernetes.md §13)."""
     name = run_name("verify", verification_id)
+    scope = hashlib.sha256(config.environment_name.encode()).hexdigest()[:10]
+    name += f"-{scope}"
     data: dict[str, str] = {"token": token}
     spec = {
         "purpose": "verify",
@@ -389,7 +399,7 @@ def service_check(spec: dict[str, Any]) -> str:
     return "its process to start (no readiness check)"
 
 
-def service_failure(step: dict[str, Any], spec: dict[str, Any], config: ProjectConfig | None,
+def service_failure(step: dict[str, Any], spec: dict[str, Any], config: ExecutionPlan | None,
                     limit: int = 2000) -> str:
     """A service that did not start, as the run's error and the Verify step's log: the
     first line as v0.1.0 wrote it (``service db (postgres:16) did not become ready within

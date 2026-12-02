@@ -4,6 +4,13 @@
 read, what it can change in the config, and what proves the edit. `references/` is the
 setup skill's folder (`../../exradius-project/references/`).
 
+A finding about a repository concerns the environments that select it, and `setup`,
+`cache`, `env`, `resources.memory` and `network.allow` below are keys of those
+environments (`environments.<name>.setup`, ...). An environment that reads the source
+without installing or starting anything follows few of these changes: a new service or
+package manager is no reason to give it one. Run the check with `--environment <name>`
+for each environment an edit touches.
+
 A group's line is where to look. Read the diff before deciding
 (`git -C <checkout> diff <since> <until> -- <path>`), and read the file as it is now
 when the diff alone does not say what the code needs.
@@ -48,7 +55,7 @@ A lockfile or a manifest was added or deleted, or a workspace file changed.
 
 - **A new package manager** (a second language, a new lockfile): its tool in the
   Dockerfile at the version the lockfile needs, its frozen install in `setup` (in CI's
-  order), its download store in `workstation.cache` with the `env` the cache table names
+  order), its download store in `environments.<name>.cache` with the `env` the cache table names
   (references/pitfalls.md), its registry in `network.allow` (references/network.md).
 - **One that is gone**: all four leave.
 - **A new workspace or module**: does setup install and build it (a filter that names
@@ -80,10 +87,12 @@ agent phase. The check's Network step lists the hosts that were reached and refu
 ## Services and images
 
 A compose file, a devcontainer or a Dockerfile of the code changed. The script prints
-the services added and removed and the images that moved, next to what the config has
-under the same name.
+the services added and removed and the images that moved, next to what the config
+defines under the same name, and says when no environment with this repository selects
+that definition.
 
-- **A service added**: it belongs in `services` when the tests or the running
+- **A service added**: it belongs in `services`, and in the `services` list of the
+  environments that run this code, when the tests or the running
   application connect to it, not because compose starts it. Look for what uses it (the
   env name that points at it, a client library that came with it). Then: the image at
   compose's version, `command`, the `env` it needs, `ports`, a `ready` check that proves
@@ -92,8 +101,9 @@ under the same name.
 - **An image version moved**: the same tag in `services`. A major version of a database
   can change the `ready` command, the data directory or a required variable: read the
   image's notes for that version before trusting the old block.
-- **A service removed**: remove it when nothing in the code connects to it any more,
-  with its `env` entries and its `notes` lines.
+- **A service removed**: remove it when nothing in the code connects to it any more:
+  from each environment's `services` list, its definition once no environment selects
+  it, and its `env` entries and its `notes` lines.
 - **A Dockerfile of the code changed**: its `FROM` and its package lines say what the
   application now needs to build and start. System packages added there usually belong
   in the workstation Dockerfile too (an image library, `ffmpeg`, a database client).
@@ -102,10 +112,10 @@ under the same name.
 Proof: "Start service" passes with its `ready` check; a test that needs the service as a
 `--run`; `check/start-app.sh` shows the application answering.
 
-## Environment
+## Variables
 
 Names were added to or removed from a tracked env file. The script prints names only and
-marks the ones the config's `env` already has.
+marks the ones the `env` of an environment that selects the repository already has.
 
 - **Added**: does the application fail to start, or a test fail, without it? Then it
   goes into `env`: pointed at a service by name, a test-only value in plain text, or

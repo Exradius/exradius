@@ -15,9 +15,7 @@ export interface ConfigRepository {
   push?: boolean | null;
 }
 export interface ConfigWorkstation {
-  image?: string | null; dockerfile?: string | null; context?: string | null; setup?: string[] | null;
-  /** Directories kept across the project's runs (`~/.cache/uv`). */
-  cache?: string[] | null;
+  image?: string | null; dockerfile?: string | null; context?: string | null;
 }
 export type ConfigReady = null | { tcp?: number | null; command?: string[] | null };
 export interface ConfigService {
@@ -37,19 +35,22 @@ export interface ConfigIdentity { name?: string | null; email?: string | null }
 export interface ConfigAgent {
   slug?: string; name?: string | null; role?: string | null; model?: string | null;
   provider?: string | null; runtime?: string | null; identity?: ConfigIdentity | null;
-  connections?: string[] | null;
+  environment?: string | null;
+}
+export interface ConfigEnvironment {
+  repositories?: string[]; workstation?: string | null; services?: string[]; connections?: string[];
+  setup?: string[]; cache?: string[]; resources?: { memory?: string | null };
+  env?: Record<string, string>; network?: { allow?: string[] };
 }
 /** The parsed `exradius.yaml`. Maps may arrive keyed by name or as lists with a `name`/`slug`. */
 export interface ProjectConfig {
-  version?: number;
+  version?: 2;
   project?: { slug?: string; name?: string | null; description?: string | null } | null;
   secret_store?: string | null;
   repositories?: ConfigRepository[] | null;
-  workstation?: ConfigWorkstation | null;
-  /** `memory`: the workstation's declared memory as written (`6g`). */
-  resources?: { memory?: string | null } | null;
+  workstations?: Record<string, ConfigWorkstation>;
+  environments?: Record<string, ConfigEnvironment>;
   services?: Record<string, ConfigService> | ConfigService[] | null;
-  env?: Record<string, string> | null;
   notes?: string | null;
   connections?: Record<string, ConfigConnection> | ConfigConnection[] | null;
   agents?: Record<string, ConfigAgent> | ConfigAgent[] | null;
@@ -239,6 +240,7 @@ export interface GitCredentialIn { host: string; kind: GitCredentialKind; value:
 
 /** What a run recorded of its agent (runs.agent_snapshot, §8). */
 export interface AgentSnapshot {
+  environment?: string | null;
   slug?: string | null; name?: string | null; model?: string | null; provider?: string | null;
   identity?: ConfigIdentity | null; connections?: string[] | null;
 }
@@ -285,7 +287,7 @@ export interface ProviderTest {
 }
 
 export type StepState = "pending" | "running" | "passed" | "failed" | "skipped";
-export interface VerificationStep { name: string; state: StepState; started_at: string | null; ended_at: string | null; log: string }
+export interface VerificationStep { name: string; environment?: string | null; state: StepState; started_at: string | null; ended_at: string | null; log: string }
 export interface Verification {
   id: Uuid; project_id: Uuid; state: "pending" | "running" | "passed" | "failed";
   created_at: string; started_at: string | null; ended_at: string | null;

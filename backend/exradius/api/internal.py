@@ -39,17 +39,16 @@ from exradius.models import (
     Attachment,
     ImageBuild,
     InfoRequest,
-    Project,
     ProjectVerification,
     ProviderTest,
     Run,
     TranscriptChunk,
 )
-from exradius.project_state import cached, store_values
+from exradius.project_state import store_values
 from exradius.network import route_connection
 from exradius.resolve import StoreError, connection_spec
 from exradius.schemas import internal as i
-from exradius.schemas.project_config import ProjectConfig
+from exradius.schemas.project_config import ExecutionPlan
 from exradius.secret_backends import StoreUnreachable
 from exradius.states import State as RunState
 from exradius.states import is_terminal
@@ -109,7 +108,7 @@ async def delivered_answers(session, run: Run) -> list[i.DeliveredAnswer]:
     ]
 
 
-def _pod_connections(config: ProjectConfig, names, secrets, state) -> list[dict]:
+def _pod_connections(config: ExecutionPlan, names, secrets, state) -> list[dict]:
     """The connections as a pod gets them, secrets substituted except in the headers of an
     HTTP connection, which goes through the egress proxy's route."""
     out = []
@@ -127,10 +126,10 @@ async def run_spec(run: RunDep, session: DB, state: State):
     task = run.task
     if run.config is None:
         raise HTTPException(409, "the run has no config yet")
-    config = ProjectConfig.model_validate(run.config, strict=False)
+    config = ExecutionPlan.model_validate(run.config, strict=False)
     try:
         secrets = await store_values(session, state.secrets, task.project_id, config)
-        connections = _pod_connections(config, config.agents[task.agent].connections, secrets, state)
+        connections = _pod_connections(config, config.connection_names(task.agent), secrets, state)
     except StoreUnreachable as exc:  # the runner retries a 5xx
         raise HTTPException(503, str(exc)) from exc
     except StoreError as exc:
@@ -352,14 +351,11 @@ VerificationDep = Annotated[ProjectVerification, Depends(authenticated_verificat
 
 @verifications.get("/spec", response_model=i.VerifySpec)
 async def verify_spec(verification: VerificationDep, session: DB, state: State):
-    """Every connection an agent uses, secrets substituted, from the config "Read config"
-    read (the project's cached snapshot)."""
-    project = await session.get(Project, verification.project_id)
-    snapshot = cached(project) if project else None
-    if snapshot is None or snapshot.config is None:
-        raise HTTPException(409, "the project's config is not readable")
-    config = snapshot.config
-    used = [name for name in config.connections if any(name in a.connections for a in config.agents.values())]
+    """The active environment's connections from its pinned verification plan."""
+    if verification.config is None:
+        raise HTTPException(409, "the verification has no execution plan yet")
+    config = ExecutionPlan.model_validate(verification.config, strict=False)
+    used = list(config.connections)
     try:
         secrets = await store_values(session, state.secrets, verification.project_id, config)
         specs = _pod_connections(config, used, secrets, state)

@@ -1,17 +1,19 @@
 ---
 name: exradius-agent
-description: Add, change or remove an agent of a project that is already on Exradius. Decides with the developer whether the work needs an agent of its own, writes its slug, name and role so that Exradius's routing can tell it from the project's other agents, gives it the connections (MCP tools) it needs and nothing else, sets model, provider or git identity when asked, validates the file, and publishes with the developer's go-ahead, in the right order when a new secret key is involved. Use when someone wants a new agent for a project (a reviewer, a triager, a test writer), wants an agent to use another model or tool, or wants to rename or remove one.
+description: Add, change or remove an agent of a project that is already on Exradius. Decides with the developer whether the work needs an agent of its own, writes its slug, name and role so that Exradius's routing can tell it from the project's other agents, gives it an environment that selects only the repositories, services, setup and connections (MCP tools) its work needs, sets model, provider or git identity when asked, validates the file, and publishes with the developer's go-ahead, in the right order when a new secret key is involved. Use when someone wants a new agent for a project (a reviewer, a triager, a test writer), wants an agent to use another model, tool or environment, or wants to rename or remove one.
 argument-hint: "[what the agent is for; config folder when it is not the current one]"
 allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/describe.sh *), Bash(bash ${CLAUDE_SKILL_DIR}/scripts/describe.sh *), Bash(${CLAUDE_SKILL_DIR}/scripts/check.sh *), Bash(bash ${CLAUDE_SKILL_DIR}/scripts/check.sh *)
 ---
 
 # Add or change an agent of an Exradius project
 
-An agent is a few lines under `agents` in the project's `exradius.yaml`: a slug that
-tasks name, a name, a `role`, the `connections` it may use, and optionally a model, a
-provider and a git identity. Every agent of a project works in the same workstation, on
-the same repositories, with the same services, environment and `notes`. What makes one
-agent different from another is its role, its tools and its model, and nothing else.
+An agent defines its slug, name, role, model, provider, runtime and git identity.
+It selects an `environment`; repositories, workstation, services, setup,
+variables, network, caches and MCP connection selection belong to that environment.
+Read `../exradius-project/references/environments.md` before changing a configuration.
+Connections remain reusable definitions at project level. Different tool selections
+need different environments; never add an agent-level connection override. Editing an
+existing environment affects every agent that selects it.
 
 Two things decide whether a new agent works. Its role must tell it what a good result
 is, as `notes` tell it how the project works. And the roles of all agents together must
@@ -21,7 +23,7 @@ coin toss. No local check proves either; the first tickets do. So the work here 
 mostly careful wording, shown to the developer before anything is published.
 
 This skill is for a project that has a config. Without an `exradius.yaml`, use
-`exradius-project`. The file must say `version: 1`.
+`exradius-project`. The file must say `version: 2`.
 
 ## What to read, and when
 
@@ -62,8 +64,8 @@ bash ${CLAUDE_SKILL_DIR}/scripts/describe.sh <config folder>
 bash ${CLAUDE_SKILL_DIR}/scripts/describe.sh --agent <slug> <config folder>
 ```
 
-The first prints every agent with its model, provider, tools and how its role opens, and
-the connections with the agents that list them. The second prints one agent's role in
+The first prints each environment with what it selects and the agents that run in it
+(model, provider, tools, how the role opens). The second prints one agent's role in
 full: read every existing role and `notes` before writing a word. The new role is
 written in their voice, names the checks as `notes` name them, and repeats neither.
 
@@ -82,8 +84,9 @@ belongs elsewhere; the decision is theirs.
 - **The ticket itself** when it is about one piece of work.
 
 What a further agent costs: every ticket that names no agent now has one more candidate,
-each connection it lists is started in each of its runs and listed by Verify, and one
-more role has to be kept true as the project changes.
+and one more role has to be kept true as the project changes. An agent that needs an
+environment of its own adds that too: Verify checks every environment separately, its
+caches start cold, and it is one more place to follow the code.
 
 ## 3. Ask, then write
 
@@ -95,11 +98,15 @@ values that exist rather than a blank):
    must never do. No default: this is the agent.
 2. **Does it change code?** Then its checks, its proof and its delivery are the
    developer agent's. Default: from the examples.
-3. **Tools**: which of the project's connections it uses, and whether it needs one the
+3. **What it works on**: the code as it runs (the repositories with their setup and
+   services, usually the developer's environment), the source only (the repositories,
+   no setup, no services), or no code at all (MCP tools only). Default: the least the
+   tickets of question 1 need.
+4. **Tools**: which of the project's connections it uses, and whether it needs one the
    project does not have yet: a catalog entry (`github`, `gitlab`, `slack`, `sentry`,
    `linear`, `jira`, `fetch`, `playwright`, `filesystem`) or a custom MCP server.
    Default: what its delivery needs and nothing else.
-4. **Model**: only when the developer brought it up. Default: left out, so the install's
+5. **Model**: only when the developer brought it up. Default: left out, so the install's
    default applies, as for the other agents.
 
 Do not ask for the slug, the name, the provider or the git identity: propose the first
@@ -119,7 +126,18 @@ Then write the block.
   agent that does not change code says what its result contains instead (findings with
   file paths, review comments with the line each is about). No persona, no adjectives
   about the agent, nothing Exradius's rules or `notes` already say.
-- **`connections`**: only what this agent uses.
+- **`environment`** (required): the name of the environment the agent runs in. Use an
+  existing one when it selects exactly what this agent needs; the two agents then share
+  everything in it, caches included. Otherwise write a new entry under `environments`
+  that selects only what the work needs, each by the name of its definition:
+  `repositories` (none for an agent that works with tools alone), `workstation` (left
+  out: Exradius's default image), `services` and `setup` (none for an agent that only
+  reads the source: nothing is installed or started for it), `connections`, and its own
+  `env`, `cache`, `resources` and `network`. Nothing is inherited from another
+  environment, a list left out selects nothing, and `{}` is valid: the agent still has
+  Claude Code's own tools and the built-in `exradius` tools.
+- **Its tools** are `environments.<name>.connections`; each MCP connection is defined
+  once under `connections` at the root.
   - One the file already has: its name.
   - A new catalog entry: its config keys from the schema's table, each secret as
     `${secret:NAME}`. Reuse the key the file already has for the same credential. An
@@ -128,7 +146,8 @@ Then write the block.
     token's permissions are the only thing that limits a connection.
   - A stdio connection is started with `npx` or `uvx` inside the workstation: the
     launcher must be in the image. A custom one pins its package to an exact version and
-    needs its hosts in `network.allow`; a catalog entry brings its own hosts.
+    needs its hosts in the environment's `network.allow`; a catalog entry brings its own
+    hosts.
   - `playwright` brings no browser: the image and a setup command do (pitfalls.md).
 - **`model`**: the id exactly as the provider knows it. Exradius checks only its shape;
   a wrong id fails at the agent's first task. **`provider`**: a provider slug of the
@@ -144,13 +163,13 @@ the new one first, and an existing role only by the smallest edit that separates
 Keep that table; step 5 shows it.
 
 **What limits an agent.** The role tells an agent what to do; it does not stop it. What
-an agent can do is fixed by what it has: every agent of the project has the workstation,
-the repositories with their `push` setting, the environment with its secrets and the
-network list. Only the connections, and what their tokens allow, differ per agent. So a
-reviewer in a project with `push: true` is told not to push and is able to. When the
-developer needs that to be impossible, the answer is a narrower token on that agent's
-connection, or a project of its own with `push: false`. Say this instead of writing
-"cannot" into a role.
+an agent can do follows its selected environment: repositories and their `push` settings,
+workstation, services, variables, network and MCP connections. A role alone does not
+remove a capability. For a reviewer, select a repository definition with `push: false`
+and MCP connections with appropriately restricted credentials. Separate environments
+when capabilities differ; changing a shared environment changes every agent using it.
+A tools-only environment selects no repositories or services. The built-in shell and
+file tools remain available even in an empty environment.
 
 Update `README.md` when the change adds or removes a key or a host, and its line that
 lists the agents.
@@ -163,7 +182,7 @@ Always:
 bash ${CLAUDE_SKILL_DIR}/scripts/check.sh --validate <config folder>
 ```
 
-It reads the file as Exradius does (unknown keys, names, a connection an agent lists and
+It reads the file as Exradius does (unknown keys, names, an environment reference to a resource
 the file lacks) and prints the required keys and the hosts the agent may reach. No
 Docker, a moment.
 
@@ -173,9 +192,12 @@ step fails when the launcher is not in the image), a change to the Dockerfile or
 setup, or a check command the new role names that `notes` did not have:
 
 ```bash
-bash ${CLAUDE_SKILL_DIR}/scripts/check.sh --repo <name>=<path to checkout> \
+bash ${CLAUDE_SKILL_DIR}/scripts/check.sh --environment <name> --repo <name>=<path to checkout> \
   --run '<the new check command>' <config folder>
 ```
+
+Repeat for each affected environment. Omit `--repo` and repository check commands
+when it selects no repositories.
 
 A change to a role, a model, a provider or an identity needs no more than `--validate`,
 and nothing local proves it: say so. What a connection's tools are, and whether its
@@ -193,7 +215,7 @@ Show the developer:
 Then publish with the go-ahead, in this order:
 
 - **A new secret key**: Exradius reads the branch head for every task and rejects the
-  project's tasks while a referenced key is missing from the store. Push a branch and
+  tasks whose selected environment needs a missing key. Push a branch and
   open a pull request, give the developer the line for the admin (the key, its format,
   where to get it, the narrowest permission that works), and merge after the admin
   added it.
@@ -217,16 +239,19 @@ this skill.
   until a task runs.
 - **Role**: the smallest edit. When the first sentence changes, redo the division of
   tickets in step 3.
-- **Connections**: adding one is step 3's connections and step 4's check. Taking one
-  away: when no agent lists it any more, remove its entry as well, and say which keys
+- **Connections**: they are the environment's, so the change reaches every agent that
+  names it; give the agent its own environment when the others must keep theirs. Adding
+  one is step 3's tools and step 4's check. Taking one away: when no environment selects
+  it any more, remove its definition as well, and say which keys
   nothing references now (the admin may delete them after the merge).
 
 ## Removing or renaming an agent
 
 A task that names an agent the file no longer has is rejected. Before removing one, find
 who names it: a bridge's settings, a script that publishes tasks, an automation in the
-tracker. The file cannot tell you; ask. Then remove the block, the connections only it
-listed, and the keys and hosts only they needed. Other roles may have been written
+tracker. The file cannot tell you; ask. Then remove the block, the environment only it
+named, the definitions (repositories, workstations, services, connections) no
+environment selects any more, and the keys and hosts only they needed. Other roles may have been written
 around it ("the reviewer takes those"): reread them. With one agent left, tasks that
 name none go to it and routing is no longer involved.
 

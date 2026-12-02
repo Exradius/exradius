@@ -21,26 +21,39 @@ from exradius.worker.run_objects import RunView, parse_name, run_name
 from exradius.worker.runs import runner_error, step_error
 
 CONFIG = """\
-version: 1
+version: 2
 project: {slug: shop}
 secret_store: shop
 repositories:
   - {name: web, url: 'https://git.example/acme/web.git', credential: '${secret:GIT}'}
-workstation: {image: 'node:22', setup: [npm ci]}
-resources: {memory: 512m}
-env:
-  PLAIN: "1"
-  API_URL: https://user:${secret:API_PASSWORD}@api.example
-agents:
-  dev: {connections: [docs]}
 connections:
   docs: {url: 'https://mcp.example/mcp', headers: {Authorization: 'Bearer ${secret:DOCS}'}}
+agents:
+  dev:
+    environment: dev
+workstations:
+  default:
+    image: node:22
+environments:
+  dev:
+    env:
+      PLAIN: '1'
+      API_URL: https://user:${secret:API_PASSWORD}@api.example
+    resources:
+      memory: 512m
+    setup:
+    - npm ci
+    workstation: default
+    repositories:
+    - web
+    connections:
+    - docs
 """
 SECRETS = StoreValues(store="shop", values={"GIT": "user:pw", "API_PASSWORD": "hunter2", "DOCS": "d"})
 
 
 def config():
-    return parse_config(CONFIG).config
+    return parse_config(CONFIG).config.for_agent("dev")
 
 
 # Names -----------------------------------------------------------------------------------------
@@ -63,7 +76,7 @@ def test_verify_run():
                                      secrets=SECRETS, runtime="claude_code", runtime_image="bundle:1",
                                      workstation_image="node:22", token="tok")
     run = objects.run
-    assert objects.name == f"verify-{vid}" and run["kind"] == "Run" and run["apiVersion"] == "exradius.dev/v1alpha1"
+    assert objects.name == f"verify-{vid}-ef260e9aa3" and run["kind"] == "Run" and run["apiVersion"] == "exradius.dev/v1alpha1"
     assert run["metadata"]["labels"] == {"exradius.dev/run": objects.name, "exradius.dev/purpose": "verify",
                                          "exradius.dev/project": "shop"}
     assert "annotations" not in run["metadata"]
@@ -109,7 +122,7 @@ def test_secret_body_is_owned_by_the_run_and_base64():
 
 
 def test_project_env_drops_provider_variables_and_git_config():
-    cfg = parse_config(CONFIG.replace('  PLAIN: "1"\n', '  PLAIN: "1"\n  ANTHROPIC_API_KEY: sk-mine\n  GIT_CONFIG_COUNT: "9"\n')).config
+    cfg = parse_config(CONFIG.replace('  PLAIN: "1"\n', '  PLAIN: "1"\n  ANTHROPIC_API_KEY: sk-mine\n  GIT_CONFIG_COUNT: "9"\n')).config.for_agent("dev")
     data: dict[str, str] = {}
     env = run_objects.project_env(cfg, SECRETS, data, drop=frozenset({"ANTHROPIC_API_KEY"}))
     assert [e["name"] for e in env] == ["PLAIN", "API_URL"]

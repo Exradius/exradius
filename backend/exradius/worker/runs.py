@@ -37,7 +37,7 @@ from exradius.resolve import StoreError
 from exradius.runtimes import runtime_class
 from exradius.secret_backends import SecretBackends
 from exradius.schemas.messages import ArtifactRef, InfoRequestPayload, ResultPayload
-from exradius.schemas.project_config import ProjectConfig
+from exradius.schemas.project_config import ExecutionPlan
 from exradius.states import State, can_transition, is_terminal
 from exradius.storage import ObjectStore
 from exradius.worker import git_identity, run_objects
@@ -72,11 +72,11 @@ class RunCancelled(Exception):
     pass
 
 
-def exceeded_memory(config: ProjectConfig) -> str:
+def exceeded_memory(config: ExecutionPlan) -> str:
     return f"exceeded its declared memory ({config.resources.memory})"
 
 
-def agent_snapshot(config: ProjectConfig, agent: str) -> dict:
+def agent_snapshot(config: ExecutionPlan, agent: str) -> dict:
     """What the transcript page shows about the agent a run used (``runs.agent_snapshot``)."""
     definition = config.agents[agent]
     name, email = config.identity(agent)
@@ -87,11 +87,12 @@ def agent_snapshot(config: ProjectConfig, agent: str) -> dict:
         "provider": definition.provider,
         "runtime": definition.runtime,
         "identity": {"name": name, "email": email},
-        "connections": list(definition.connections),
+        "connections": config.connection_names(agent),
+        "environment": definition.environment,
     }
 
 
-def step_error(view: RunView, config: ProjectConfig | None) -> str:
+def step_error(view: RunView, config: ExecutionPlan | None) -> str:
     """The run's error when its pod ended during preparation: the failed step with its log."""
     step = view.failed_step()
     if step is None:
@@ -110,7 +111,7 @@ def step_error(view: RunView, config: ProjectConfig | None) -> str:
     return f"{name} failed" + (f" ({step.get('reason')})" if step.get("reason") else "") + f":\n{log_tail}"
 
 
-def runner_error(view: RunView, config: ProjectConfig | None) -> str:
+def runner_error(view: RunView, config: ExecutionPlan | None) -> str:
     """The run's error when its pod ended without the runner reporting an outcome."""
     workstation = view.workstation
     log_tail = tail(workstation.get("log") or workstation.get("message") or "")
@@ -226,7 +227,7 @@ class RunManager:
             return
         await self.hold(run_id)
 
-    async def read_run_config(self, run: Run) -> tuple[ProjectConfig, str]:
+    async def read_run_config(self, run: Run) -> tuple[ExecutionPlan, str]:
         """Read the project's config afresh (config-repo.md §9) and record what the run
         uses: the commit, the parsed config and the agent. A config that cannot run, or
         that no longer defines the task's agent, fails the run with the reason."""
@@ -237,7 +238,7 @@ class RunManager:
             snapshot = await read_config(session, self.box, self.settings.cache_dir, project)
             remember(project, snapshot)
             await session.commit()  # before an external store is asked: no row lock meanwhile
-            health = await assess(session, project, snapshot, self.backends)
+            health = await assess(session, project, snapshot, self.backends, agent=task.agent)
         await self.check_directory()
         if health.reason is not None:
             raise PreparationError(health.reason)
@@ -245,6 +246,7 @@ class RunManager:
         assert config is not None and snapshot.commit is not None
         if task.agent not in config.agents:
             raise PreparationError(f"agent {task.agent!r} is no longer defined in project {project.slug!r}")
+        config = config.for_agent(task.agent)
         async with self.sessions() as session:
             row = await self._lock(session, run.id)
             assert row is not None
@@ -254,15 +256,15 @@ class RunManager:
             await session.commit()
         return config, snapshot.commit
 
-    def workstation_image(self, config: ProjectConfig) -> str:
+    def workstation_image(self, config: ExecutionPlan) -> str:
         return config.workstation.image or self.settings.project_default_image
 
-    async def healthchecks(self, config: ProjectConfig, images: Images) -> dict[str, list[str] | None]:
+    async def healthchecks(self, config: ExecutionPlan, images: Images) -> dict[str, list[str] | None]:
         """The ``HEALTHCHECK`` of each service image whose ``ready`` is not set."""
         return {name: await self.image_configs.healthcheck(images.services.get(name) or service.image or "")
                 for name, service in config.services.items() if service.ready is None}
 
-    async def _images(self, run_id: uuid.UUID, project: Project, commit: str, config: ProjectConfig) -> Images:
+    async def _images(self, run_id: uuid.UUID, project: Project, commit: str, config: ExecutionPlan) -> Images:
         """The run's images, waiting in preparing while a Build makes them (§8.1). A
         cancel stops the wait; the Build goes on for whoever else needs the image."""
         if not build_jobs(config):
@@ -398,7 +400,7 @@ class RunManager:
             if run is None or run.ended_at is not None:
                 return
             state = State(run.state)
-            config = ProjectConfig.model_validate(run.config, strict=False) if run.config else None
+            config = ExecutionPlan.model_validate(run.config, strict=False) if run.config else None
 
             if is_terminal(state):  # cancelled or failed, waiting for its pod to go
                 if not view.exists or view.final:

@@ -16,7 +16,7 @@ import { cn } from "@/lib/cn";
 import { useConfirm } from "@/lib/confirm";
 import { qk, useCatalog } from "@/lib/queries";
 import { toast } from "@/lib/toast";
-import type { BridgeFile, CatalogEntry, ConfigAgent, ConfigConnection, Project } from "@/lib/types";
+import type { BridgeFile, CatalogEntry, ConfigAgent, ConfigConnection, ConfigEnvironment, ConfigWorkstation, Project } from "@/lib/types";
 
 export function ConfigTab({ project }: { project: Project }) {
   const qc = useQueryClient();
@@ -71,9 +71,7 @@ export function ConfigView({ project, catalog, onReread, rereading, onReplaceHoo
   const services = servicesOf(config);
   const connections = connectionsOf(config);
   const agents = agentsOf(config);
-  const env = Object.entries(config?.env ?? {});
   const repos = config?.repositories ?? [];
-  const ws = config?.workstation;
 
   return (
     <div className="flex flex-col gap-4">
@@ -132,30 +130,15 @@ export function ConfigView({ project, catalog, onReread, rereading, onReplaceHoo
             )}
           </Section>
 
-          <Section title="Workstation">
-            <Pairs
-              items={[
-                ["Image", ws?.dockerfile
-                  ? <span key="i">built from <Mono>{ws.dockerfile}</Mono>{ws.context ? <> with context <Mono>{ws.context}</Mono></> : null}</span>
-                  : ws?.image ? <Mono key="i">{ws.image}</Mono> : <Dim key="i">default image</Dim>],
-                ["Setup", ws?.setup?.length ? (
-                  <ol key="c" className="flex flex-col gap-1">
-                    {ws.setup.map((c, i) => (
-                      <li key={i} className="flex gap-2"><span className="w-4 shrink-0 text-right text-xs tabular text-subtle">{i + 1}</span><Mono className="whitespace-pre-wrap break-all text-xs">{c}</Mono></li>
-                    ))}
-                  </ol>
-                ) : <Dim key="c">none</Dim>],
-                ["Memory", config.resources?.memory
-                  ? <Mono key="m" className="text-xs">{config.resources.memory}</Mono>
-                  : <Dim key="m">not declared</Dim>],
-                ["Cache", ws?.cache?.length ? (
-                  <div key="k" className="flex flex-col gap-1">
-                    {ws.cache.map((c) => <Mono key={c} className="break-all text-xs">{c}</Mono>)}
-                  </div>
-                ) : <Dim key="k">none</Dim>],
-              ]}
-            />
-          </Section>
+            <Section title="Environments" count={Object.keys(config.environments ?? {}).length}>
+              <p className="border-b border-border px-4 py-3 text-xs text-muted">Each agent uses only the repositories, services and connections selected by its environment.</p>
+              <ul className="divide-y divide-border">
+                {Object.entries(config.environments ?? {}).map(([name, environment]) => (
+                  <EnvironmentRow key={name} name={name} environment={environment}
+                    workstation={environment.workstation ? config.workstations?.[environment.workstation] : undefined} />
+                ))}
+              </ul>
+            </Section>
 
           {services.length > 0 && (
             <Section title="Services" count={services.length}>
@@ -184,12 +167,6 @@ export function ConfigView({ project, catalog, onReread, rereading, onReplaceHoo
             </Section>
           )}
 
-          {env.length > 0 && (
-            <Section title="Environment" count={env.length}>
-              <div className="px-4 py-3"><EnvList env={config.env} /></div>
-            </Section>
-          )}
-
           {connections.length > 0 && (
             <Section title="Connections" count={connections.length}>
               <ul className="divide-y divide-border">
@@ -201,7 +178,8 @@ export function ConfigView({ project, catalog, onReread, rereading, onReplaceHoo
           <Section title="Agents" count={agents.length}>
             {agents.length === 0 ? <None /> : (
               <ul className="divide-y divide-border">
-                {agents.map(([slug, a]) => <AgentRow key={slug} slug={slug} a={a} />)}
+                {agents.map(([slug, a]) => <AgentRow key={slug} slug={slug} a={a}
+                  connections={a.environment ? config.environments?.[a.environment]?.connections : []} />)}
               </ul>
             )}
           </Section>
@@ -364,7 +342,30 @@ function ConnectionRow({ name, c, catalog }: { name: string; c: ConfigConnection
   );
 }
 
-function AgentRow({ slug, a }: { slug: string; a: ConfigAgent }) {
+function EnvironmentRow({ name, environment: e, workstation }: {
+  name: string; environment: ConfigEnvironment; workstation?: ConfigWorkstation;
+}) {
+  const names = (values?: string[]) => values?.length ? <Mono>{values.join(", ")}</Mono> : <Dim>none</Dim>;
+  return (
+    <li className="py-3">
+      <Mono className="px-4 font-medium">{name}</Mono>
+      <Pairs items={[
+        ["Repositories", names(e.repositories)],
+        ["Workstation", <Mono>{e.workstation ?? "default image"}{workstation?.image ? ` · ${workstation.image}` : workstation?.dockerfile ? ` · built from ${workstation.dockerfile}` : ""}</Mono>],
+        ["Build context", workstation?.dockerfile ? <Mono>{workstation.context || "."}</Mono> : <Dim>none</Dim>],
+        ["Services", names(e.services)],
+        ["Connections", names(e.connections)],
+        ["Setup", e.setup?.length ? <pre className="whitespace-pre-wrap font-mono text-xs">{e.setup.join("\n")}</pre> : <Dim>none</Dim>],
+        ["Memory", e.resources?.memory ? <Mono>{e.resources.memory}</Mono> : <Dim>not declared</Dim>],
+        ["Cache", names(e.cache)],
+        ["Network allow", names(e.network?.allow)],
+        ["Variables", <EnvList env={e.env} />],
+      ]} />
+    </li>
+  );
+}
+
+function AgentRow({ slug, a, connections }: { slug: string; a: ConfigAgent; connections?: string[] | null }) {
   const [open, setOpen] = useState(false);
   const identity = [a.identity?.name, a.identity?.email ? `<${a.identity.email}>` : null].filter(Boolean).join(" ");
   return (
@@ -379,8 +380,9 @@ function AgentRow({ slug, a }: { slug: string; a: ConfigAgent }) {
           <dt className="text-muted">Provider</dt><dd>{a.provider ? <Mono className="text-xs">{a.provider}</Mono> : <Dim>default provider</Dim>}</dd>
           {a.runtime && <><dt className="text-muted">Runtime</dt><dd><Mono className="text-xs">{a.runtime}</Mono></dd></>}
           <dt className="text-muted">Identity</dt><dd>{identity ? <Mono className="text-xs">{identity}</Mono> : <Dim>default</Dim>}</dd>
+          {a.environment && <><dt className="text-muted">Environment</dt><dd><Mono>{a.environment}</Mono></dd></>}
           <dt className="text-muted">Connections</dt>
-          <dd className="flex flex-wrap gap-1">{a.connections?.length ? a.connections.map((c) => <Chip key={c} mono>{c}</Chip>) : <Dim>none</Dim>}</dd>
+          <dd className="flex flex-wrap gap-1">{connections?.length ? connections.map((c) => <Chip key={c} mono>{c}</Chip>) : <Dim>none</Dim>}</dd>
         </dl>
       </div>
       {a.role?.trim() && (

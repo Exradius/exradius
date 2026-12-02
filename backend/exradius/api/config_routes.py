@@ -277,11 +277,12 @@ async def resolved_agent(project_id: uuid.UUID, agent: str, session: DB, state: 
     config = snapshot.config
     if agent not in config.agents:
         raise HTTPException(404, f"no agent {agent!r} in the project's config")
+    config = config.for_agent(agent)
     definition = config.agents[agent]
     provider = await resolve_provider(session, definition.provider)
     provider_error = provider_problem(definition.provider) if provider is None else None
     connections = []
-    for name in definition.connections:
+    for name in config.connection_names(agent):
         raw = config.connection_definition(name)
         view = connection_view(raw)
         used = sorted({n for v in [*raw["args"], *raw["env"].values(), *raw["headers"].values()] for n in SECRET_REF.findall(v)})
@@ -296,6 +297,7 @@ async def resolved_agent(project_id: uuid.UUID, agent: str, session: DB, state: 
         project_id=project.id,
         commit=snapshot.commit,
         agent=agent,
+        environment=definition.environment,
         name=config.agent_name(agent),
         role=definition.role,
         model=definition.model,

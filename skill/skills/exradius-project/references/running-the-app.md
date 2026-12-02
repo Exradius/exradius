@@ -9,8 +9,11 @@ applications could not start at all (one lacked ffmpeg, one a Redis service and 
 folder), and not one project's `notes` said how to start it: every agent spent its first
 turns finding the command, the port, a login and the switch from the test settings.
 
-So a setup is done when the application was started once under the run's conditions and
-`notes` say how. A library or a one-shot command line tool has nothing to keep running:
+So an environment whose agents develop or run the application is done when the
+application was started once under that environment's conditions and `notes` say how.
+This file is for those environments only: one that reads the source, or one that works
+with MCP tools alone, starts nothing and needs none of it. `env`, setup, `cache`, `resources.memory` and
+`network.allow` below are that environment's keys (`environments.<name>.env`, ...). A library or a one-shot command line tool has nothing to keep running:
 run its main function once the same way (build the binary and call it), and say that.
 
 The running application has a second use, on far more tickets: the agent that added a
@@ -105,7 +108,7 @@ fi
 - With the `playwright` connection, end the script with a screenshot of a page that
   needs the assets, taken by the Playwright the connection pins (pitfalls.md has the
   version), and fail when the file is missing or empty:
-  `npx -y -p @playwright/mcp@<pinned> playwright screenshot http://localhost:<port>/<page> /tmp/page.png && test -s /tmp/page.png`.
+  `npx -y -p @playwright/mcp@0.0.83 playwright screenshot http://localhost:<port>/<page> /tmp/page.png && test -s /tmp/page.png`.
   It is the only proof before a task that the agent's browser starts under the run's
   conditions: Verify lists the connection's tools without starting Chromium. The request
   before it proved what the page holds; this proves the browser.
@@ -118,7 +121,8 @@ fi
   start are refused and show as `refused in the agent phase`; that is harmless when the
   application runs, and they stay off `network.allow`. Name them in `notes` only when
   they fill the log, so the agent does not chase them.
-- The application and the agent's own commands share `resources.memory`, and an agent
+- The application and the agent's own commands share the environment's
+  `resources.memory`, and an agent
   leaves the application running while it rebuilds or tests. The check measures each
   step alone: add this step's peak to the heaviest other one.
 
@@ -167,7 +171,7 @@ The setup's part is to make that possible and cheap:
 
 | The change shows in | The agent's proof | The setup provides |
 |---|---|---|
-| a page a browser renders | a screenshot of the state that shows it, attached to the result | the `playwright` connection for the agents that change code, Chromium's libraries in the Dockerfile, the browser in setup and its folder in `cache` (pitfalls.md, "The Playwright connection has no browser"); in `notes` the URL to open and the login |
+| a page a browser renders | a screenshot of the state that shows it, attached to the result | the `playwright` connection in the environment of the agents that change code, Chromium's libraries in the Dockerfile, the browser in setup and its folder in `cache` (pitfalls.md, "The Playwright connection has no browser"); in `notes` the URL to open and the login |
 | an API or a webhook | the request and the part of the response that shows it, quoted in the result | `curl` or the language's client in the image; in `notes` how to get a token or session for a request |
 | a command line tool | the command and its output, quoted | in `notes` how the binary is built and called |
 | a background job, an email, a file written | the log line, the message in the mail catcher, the row or file, quoted | the service that catches it (a mailpit kind of service) and where to look, in `notes` |
@@ -207,7 +211,7 @@ browser, the login, the data) and fix that in the config.
   catalogue, a metadata provider, a model download. Either the host goes on the list
   (ask the developer: it is where an agent's code may send data), or `notes` name the
   feature as out of reach. A model or data set can also be downloaded by a setup command
-  into a `workstation.cache` folder.
+  into a `environments.<name>.cache` folder.
 - **Hardware and scale**: a GPU, a real media library, production data.
 
 ## The usual ways a start fails

@@ -379,6 +379,7 @@ export function AgentCard({ task }: { task: TaskDetail }) {
   ];
   if (a) {
     items.push(
+      ...(a.environment ? [["Environment", <Mono className="text-xs">{a.environment}</Mono>] as [string, ReactNode]] : []),
       ["Model", a.model ? <Mono className="text-xs">{a.model}</Mono> : <span className="text-subtle">runtime default</span>],
       ...(a.provider ? [["Provider", <Mono className="text-xs">{a.provider}</Mono>] as [string, ReactNode]] : []),
       ["Identity", identity ? <Mono className="break-all text-xs">{identity}</Mono> : <span className="text-subtle">default</span>],

@@ -5,6 +5,10 @@ They are what `scripts/check.sh` exists to catch on the developer's machine. Rea
 lockfiles and version files first; most failures are a tool in the image older or newer
 than what the repository asks for.
 
+`env`, `setup`, `cache`, `resources.memory` and `network.allow` are written here by their
+short names: each is a key of the environment being configured
+(`environments.<name>.env`, ...), never a key at the root of the file.
+
 ## Node images ship no corepack (Yarn Berry, pnpm missing)
 
 **Symptom:** `yarn: not found`, or Yarn 1 running against a Yarn 4 project ("This project's
@@ -117,7 +121,7 @@ with home `/home/runner` (see run-conditions.md), and `check.sh` does the same. 
 write anything for the run into the image user's home (`/home/node`, `/home/ubuntu`): it is
 read-only at run time and not the run's home. Prepare caches elsewhere (`/opt/...`).
 
-## Every run downloads all dependencies again: declare `workstation.cache`
+## Every run downloads all dependencies again: declare `environments.<name>.cache`
 
 **Symptom:** every run spends a minute or more in `pnpm install`, `yarn install`,
 `uv sync`, `mvn` or `go mod download`, fetching the same packages (Plane: about 70 s of
@@ -126,9 +130,9 @@ read-only at run time and not the run's home. Prepare caches elsewhere (`/opt/..
 **Cause:** the run's home is new and empty in every run, so the package manager's
 download store is too.
 
-**Fix:** list the store under `workstation.cache` (schema.md). Exradius keeps the folder
-per project and mounts it into every run; the local check does the same from
-`~/.cache/exradius-check/<slug>/` (delete it to start cold; `--cache-dir` moves it). Declare
+**Fix:** list the store under `environments.<name>.cache` (schema.md). Exradius keeps the folder
+per project and environment and mounts it into runs of that environment; the local check does the same from
+`~/.cache/exradius-check/<slug>/environments/<name>/` (delete it to start cold; `--cache-dir` moves it). Declare
 one entry per package manager the setup commands use, at the path the tool uses as uid
 1000 with `HOME=/home/runner`:
 
@@ -161,7 +165,7 @@ each one's size in "Read config"), and the second check's install must not downl
 `reached in setup`). An entry that stays empty although its tool downloaded is at the
 wrong path; one whose tool had nothing to keep (`~/.cargo/git` without git dependencies)
 may stay empty. Cache download stores only, not build output or `node_modules`: the
-folders are shared by concurrent runs of the project, and only package managers' stores
+folders are shared by concurrent runs of the environment, and only package managers' stores
 are built for that. A warm install that is faster than skipped downloads explain is
 restoring build output: run the full suite once on the warm cache. Hard links do not cross bind mounts,
 so pnpm and uv copy from the cache into `/work` instead of linking: still no download,
@@ -174,7 +178,7 @@ where they are (the admin README's resources line).
 caches, Go's module cache) and fails on a read-only path under `/opt`, or every run
 downloads all dependencies again.
 
-**Fix:** usually a `workstation.cache` entry (above): the first run downloads, later runs
+**Fix:** usually a `environments.<name>.cache` entry (above): the first run downloads, later runs
 reuse. When even the first run must not download (a slow or restricted registry),
 pre-fetch into a world-readable directory in the Dockerfile, then seed the cache from it
 with a setup command, once:
@@ -186,11 +190,12 @@ RUN git clone -q --depth 1 https://github.com/acme/app.git /tmp/app \
 ```
 
 ```yaml
-workstation:
-  setup:
-    - test -e ~/.m2/repository/.seeded || (cp -r /opt/m2/. ~/.m2/repository/ && touch ~/.m2/repository/.seeded)
-  cache:
-    - ~/.m2/repository
+environments:
+  development:
+    setup:
+      - test -e ~/.m2/repository/.seeded || (cp -r /opt/m2/. ~/.m2/repository/ && touch ~/.m2/repository/.seeded)
+    cache:
+      - ~/.m2/repository
 ```
 
 `-Dmaven.repo.local=/opt/m2` puts the artifacts at the top of `/opt/m2`, and Maven reads
@@ -363,8 +368,8 @@ For Redis or Valkey, `ready: {tcp: 6379}`. For MySQL,
 
 **Symptom:** authentication to a service fails in setup.
 
-**Fix:** use the same `${secret:NAME}` in the service's env and in the project `env` that
-builds the URL (`postgres://app:${secret:DB_PASSWORD}@postgres:5432/app`). Values that are
+**Fix:** use the same `${secret:NAME}` in the service's env and in the environment's `env`
+that builds the URL (`postgres://app:${secret:DB_PASSWORD}@postgres:5432/app`). Values that are
 not secret (a test-only `SECRET_KEY`, a user name, `NODE_ENV`) belong in `env` as plain
 text, not in the store. Quote values YAML would read as booleans or dates.
 
@@ -385,7 +390,7 @@ wins in the app's loader (Outline's `.env.test` supplies `SECRET_KEY`; the
 `corepack enable` or `chown` fail with "read-only file system" or "permission denied".
 
 **Fix:** move them into the Dockerfile. Setup commands may write only under `/work`, the
-home, `/tmp` and the `workstation.cache` folders (the root filesystem is read-only; see
+home, `/tmp` and the `environments.<name>.cache` folders (the root filesystem is read-only; see
 the limits in run-conditions.md).
 
 ## Tests that start containers themselves
@@ -601,16 +606,18 @@ RUN npx -y -p @playwright/mcp@0.0.83 playwright install-deps chromium \
 The browser as a setup command (it lands in the home, about half a minute):
 
 ```yaml
-workstation:
-  setup:
-    - npx -y @playwright/mcp@0.0.83 install-browser chromium
 connections:
   playwright:
     catalog: playwright
+environments:
+  development:
+    connections: [playwright]
+    setup:
+      - npx -y @playwright/mcp@0.0.83 install-browser chromium
 ```
 
-Add `~/.cache/ms-playwright` to `workstation.cache`, so only the first run downloads.
-Give the connection to the agents that change what users see: their role asks for a
+Add `~/.cache/ms-playwright` to `environments.<name>.cache`, so only the first run downloads.
+Select the connection in the environment of the agents that change what users see: their role asks for a
 screenshot of a visible change with the result (running-the-app.md, "Proof of a
 change"). Say in `notes` how to start the app and on which port, so the agent can open
 it on `localhost`. Prove it with the check: at the end of `check/start-app.sh`, with the

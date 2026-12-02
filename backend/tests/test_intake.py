@@ -1,3 +1,5 @@
+
+from tests.config_factory import compose_config
 import base64
 import json
 
@@ -6,6 +8,7 @@ from sqlalchemy import select
 from exradius.models import Event, InfoRequest, Project, Run, SecretStore, SecretStoreEntry, SecretStoreProject, Task
 from exradius.states import State
 from exradius.worker.intake import accept_answer, accept_cancel
+from tests.config_factory import compose_config
 from tests.conftest import BASE_CONFIG, commit_config
 
 
@@ -82,7 +85,7 @@ async def test_unknown_agent(sessions, store, configured, accept):
 
 async def test_the_config_is_read_afresh(sessions, store, configured, accept):
     """An agent added to the file is known to the next task without a re-read."""
-    commit = commit_config(configured["remote"], {"exradius.yaml": BASE_CONFIG + "  helper: {}\n"})
+    commit = commit_config(configured["remote"], {"exradius.yaml": BASE_CONFIG.replace("agents:\n", "agents:\n  helper: {environment: bug-fixer}\n")})
     intake = await accept(task_body(agent="helper"))
     assert intake.run_id is not None
     async with sessions() as session:
@@ -96,7 +99,7 @@ async def test_config_error_rejects(sessions, store, configured, accept):
     assert reason == "config error: notez: unknown key"
 
 
-SECRET_CONFIG = BASE_CONFIG + "secret_store: billing\nenv:\n  DB: ${secret:DB_PASSWORD}\n  T: ${secret:TOKEN}\n"
+SECRET_CONFIG = compose_config(BASE_CONFIG, "secret_store: billing\nenv:\n  DB: ${secret:DB_PASSWORD}\n  T: ${secret:TOKEN}\n")
 
 
 async def test_missing_store_and_keys_reject(sessions, store, configured, accept, box):

@@ -116,7 +116,7 @@ async def test_the_only_agent_needs_no_key(route, sessions, settings, tmp_path, 
         session.add(Provider(slug="anthropic", name="Anthropic", kind="anthropic", auth_method="api_key",
                              credential_encrypted="x", settings={}, is_default=True))
         await session.commit()
-    single = BASE_CONFIG.split("  scout:")[0]
+    single = BASE_CONFIG.replace("  scout:\n    role: You investigate.\n    environment: bug-fixer\n", "")
     await add_project(sessions, settings.cache_dir, make_config_repo(tmp_path / "single", {"exradius.yaml": single}))
     intake = await route(task())
     run, row = await _run(sessions, intake.run_id)
@@ -289,7 +289,7 @@ def test_too_many_values_go_as_text():
 def _row(config, name: str, *, changed: bool = False) -> ConnectionTools:
     return ConnectionTools(
         project_id=uuid.uuid4(), connection=name,
-        definition_hash="0" * 64 if changed else routing.definition_hash(config, name),
+        definition_hash="0" * 64 if changed else routing.definition_hash(config.for_agent("bug-fixer"), name),
         tools=[{"name": "search", "description": "Search the docs.", "annotations": {"readOnlyHint": True}}],
         listed_at=datetime(2026, 11, 8, 17, 2, tzinfo=UTC),
     )
@@ -297,7 +297,7 @@ def _row(config, name: str, *, changed: bool = False) -> ConnectionTools:
 
 def test_profiles_use_stored_tools_only_for_the_same_definition():
     config = _config()
-    [fixer, scout] = routing.profiles(config, {"docs": _row(config, "docs")})
+    [fixer, scout] = routing.profiles(config, {routing.connection_tool_key(config.for_agent("bug-fixer"), "docs"): _row(config, "docs")})
     assert fixer == {
         "slug": "bug-fixer", "name": "Bug fixer", "role": "You fix bugs.",
         "connections": [{"name": "docs", "kind": "custom http",
@@ -305,9 +305,9 @@ def test_profiles_use_stored_tools_only_for_the_same_definition():
                                     "annotations": {"readOnlyHint": True}}],
                          "tools_listed_at": "2026-11-08T17:02:00+00:00"}],
     }
-    assert scout == {"slug": "scout", "name": "Scout", "role": "You investigate.", "connections": []}
+    assert scout == {"slug": "scout", "name": "Scout", "role": "You investigate.", "connections": fixer["connections"]}
 
-    [fixer, _] = routing.profiles(config, {"docs": _row(config, "docs", changed=True)})
+    [fixer, _] = routing.profiles(config, {routing.connection_tool_key(config.for_agent("bug-fixer"), "docs"): _row(config, "docs", changed=True)})
     assert fixer["connections"][0]["tools"] is None
     assert fixer["connections"][0]["tools_note"] == "not listed since this connection changed"
     [fixer, _] = routing.profiles(config, {})
@@ -316,7 +316,7 @@ def test_profiles_use_stored_tools_only_for_the_same_definition():
 
 def test_listing_times_stay_out_of_the_request():
     config = _config()
-    request = _request(agent_profiles=routing.profiles(config, {"docs": _row(config, "docs")}))
+    request = _request(agent_profiles=routing.profiles(config, {routing.connection_tool_key(config.for_agent("bug-fixer"), "docs"): _row(config, "docs")}))
     assert "tools_listed_at" not in json.dumps(request)
     assert "Search the docs." in json.dumps(request)
 
@@ -324,8 +324,8 @@ def test_listing_times_stay_out_of_the_request():
 def test_a_definition_change_changes_the_hash():
     config = _config()
     other = _config(BASE_CONFIG.replace("https://mcp.example/mcp", "https://mcp.example/v2"))
-    assert routing.definition_hash(config, "docs") != routing.definition_hash(other, "docs")
-    assert routing.definition_hash(config, "docs") == routing.definition_hash(_config(), "docs")
+    assert routing.definition_hash(config.for_agent("bug-fixer"), "docs") != routing.definition_hash(other.for_agent("bug-fixer"), "docs")
+    assert routing.definition_hash(config.for_agent("bug-fixer"), "docs") == routing.definition_hash(_config().for_agent("bug-fixer"), "docs")
 
 
 async def test_the_panel_test_decision(router, openai):
@@ -382,8 +382,8 @@ def test_the_agents_tab_shows_profiles(admin, sync_db, tmp_path):
                                            "tools_listed_at": None, "tools_note": "not listed yet"}]
 
     config = _config()
-    sync_db.add(ConnectionTools(project_id=uuid.UUID(project["id"]), connection="docs",
-                                definition_hash=routing.definition_hash(config, "docs"),
+    sync_db.add(ConnectionTools(project_id=uuid.UUID(project["id"]), connection=routing.connection_tool_key(config.for_agent("bug-fixer"), "docs"),
+                                definition_hash=routing.definition_hash(config.for_agent("bug-fixer"), "docs"),
                                 tools=[{"name": "search", "description": "Search the docs.",
                                         "annotations": {"readOnlyHint": True}}],
                                 listed_at=datetime(2026, 11, 8, 17, 2, tzinfo=UTC)))

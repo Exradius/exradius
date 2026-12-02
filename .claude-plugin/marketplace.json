@@ -10,8 +10,8 @@
     {
       "name": "exradius",
       "source": "./skill",
-      "description": "Set up a project for Exradius and look after its config: write exradius.yaml, the workstation Dockerfile and the admin README, prove locally with Docker that the setup and the project's own checks work under a run's conditions, later find what changed in the code that the config must follow, add or change agents, and answer what a project or an agent runs with.",
-      "version": "0.8.0"
+      "description": "Configure Exradius agents and their environments: select repositories, service containers and MCP connections, validate each environment locally, maintain configs, and explain agent capabilities.",
+      "version": "0.9.0"
     }
   ]
 }

@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from exradius.crypto import SecretBox
 from exradius.models import ConnectionTools, RoutingSettings, utcnow
-from exradius.schemas.project_config import ProjectConfig
+from exradius.schemas.project_config import ExecutionPlan, ProjectConfig
 
 MODEL = "gpt-6-luna"
 GUESS_BELOW = 0.6
@@ -45,8 +45,8 @@ You route work to the agents of one software project. Each agent is described by
 profile: its name, its role (the agent's job description, written by the project's \
 developers) and its connections, the MCP servers it can act with, each with its tools. \
 Tool annotations such as readOnlyHint and destructiveHint say what a tool can change. \
-Every agent also has a shell, the project's repositories as git clones, and file editing; \
-those are the same for all of them and are not listed.
+Every agent also has a shell and file editing. Repositories and services are available \
+only when selected by the agent's environment.
 
 After the profiles comes one task, as the agent would receive it. Choose the agent best \
 able to do the whole task: the one whose role covers it and whose tools let it act on it. \
@@ -63,11 +63,21 @@ class RoutingFailed(Exception):
 # -- profiles (§3) --------------------------------------------------------------------------
 
 
-def definition_hash(config: ProjectConfig, name: str) -> str:
+def definition_hash(config: ExecutionPlan, name: str) -> str:
     """sha256 of the connection's definition as the config writes it (secret references,
     not their values), so a stored tool list is used only for the same definition."""
-    data = json.dumps(config.connection_definition(name), sort_keys=True, separators=(",", ":"))
+    definition = config.connection_definition(name)
+    definition = {"connection": definition, "environment": config.model_dump(include={
+        "workstation", "repositories", "services", "env", "network",
+    })}
+    data = json.dumps(definition, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(data.encode()).hexdigest()
+
+
+def connection_tool_key(config: ExecutionPlan, name: str) -> str:
+    """Tools can differ between environments even for the same stdio connection."""
+    scope = hashlib.sha256(config.environment_name.encode()).hexdigest()[:16]
+    return f"{scope}/{name}"
 
 
 def connection_kind(config: ProjectConfig, name: str) -> str:
@@ -88,11 +98,12 @@ def profiles(config: ProjectConfig, tools: dict[str, ConnectionTools]) -> list[d
     out = []
     for slug in sorted(config.agents):
         agent = config.agents[slug]
+        plan = config.for_agent(slug)
         connections = []
-        for name in agent.connections:
+        for name in config.connection_names(slug):
             entry: dict[str, Any] = {"name": name, "kind": connection_kind(config, name)}
-            row = tools.get(name)
-            if row is not None and row.definition_hash == definition_hash(config, name):
+            row = tools.get(connection_tool_key(plan, name))
+            if row is not None and row.definition_hash == definition_hash(plan, name):
                 entry["tools"] = list(row.tools)
                 entry["tools_listed_at"] = row.listed_at.isoformat()
             else:
