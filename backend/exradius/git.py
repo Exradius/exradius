@@ -37,8 +37,6 @@ class RepoSpec:
     """``None``: the remote's default branch."""
     auth: str | None = None
     """Secret value for HTTPS auth: ``user:password`` or a bare token."""
-    push_allowed: bool = False
-    """The egress proxy lets runs push to this remote (docs/agent-identity.md §4)."""
 
 
 def _git_env() -> dict[str, str]:

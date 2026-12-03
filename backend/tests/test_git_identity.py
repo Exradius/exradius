@@ -55,10 +55,10 @@ EGRESS = "http://exradius-egress.exradius:3129"
 
 def test_workstation_git_environment():
     repos = [
-        RepoSpec("api", "https://git.example/acme/api.git", "main", "ghp_token", push_allowed=True),
-        RepoSpec("docs", "https://deploy@git.example:8443/acme/docs/", "main", "deploy:s3cret", push_allowed=True),
-        RepoSpec("readonly", "https://git.example/acme/ro.git", "main", "ghp_other", push_allowed=False),
-        RepoSpec("ssh", "git@git.example:acme/ssh.git", "main", "key", push_allowed=True),
+        RepoSpec("api", "https://git.example/acme/api.git", "main", "ghp_token"),
+        RepoSpec("docs", "https://deploy@git.example:8443/acme/docs/", "main", "deploy:s3cret"),
+        RepoSpec("readonly", "https://git.example/acme/ro.git", "main", "ghp_other"),
+        RepoSpec("ssh", "git@git.example:acme/ssh.git", "main", "key"),
     ]
     entries = workstation_git(IDENTITY, repos, EGRESS)
     # No credential at all: the egress proxy adds it on each repository's git route.
@@ -78,7 +78,6 @@ def test_workstation_git_environment():
         "GIT_CONFIG_VALUE_2": "https://git.example/acme/api.git",
         "GIT_CONFIG_KEY_3": f"url.{EGRESS}/git/git.example:8443/acme/docs.insteadOf",
         "GIT_CONFIG_VALUE_3": "https://deploy@git.example:8443/acme/docs/",
-        # push: false is fetched through the proxy too, which refuses its pushes.
         "GIT_CONFIG_KEY_4": f"url.{EGRESS}/git/git.example/acme/ro.git.insteadOf",
         "GIT_CONFIG_VALUE_4": "https://git.example/acme/ro.git",
         # An ssh remote cannot go through the proxy: no route.
@@ -361,7 +360,7 @@ def test_push_goes_to_the_proxy_route(http_remote, remote_repo, tmp_path):
     url = f"{server.url}/app.git"
     proxy = RouteProxy("deploy:push-token")
     try:
-        repo = RepoSpec("app", url, "main", "deploy:push-token", push_allowed=True)
+        repo = RepoSpec("app", url, "main", "deploy:push-token")
         pod = Pod(tmp_path / "pod", remote_repo, [repo], egress=proxy.url)
         env, app = pod.env, pod.app
         run_git("remote", "set-url", "origin", url, cwd=app, env={"PATH": os.environ["PATH"]})  # as the clone step does
@@ -393,7 +392,7 @@ def test_push_goes_to_the_proxy_route(http_remote, remote_repo, tmp_path):
 async def test_every_session_of_a_run_has_the_identity(manager, sessions, store, cluster, published, configured, box,
                                                        accept):
     commit_config(configured["remote"], {"exradius.yaml": compose_config(BASE_CONFIG, "secret_store: billing\nrepositories:\n"
-        "  - {name: app, url: 'https://git.example/acme/app.git', branch: main, credential: '${secret:GIT_TOKEN}', push: true}\n")})
+        "  - {name: app, url: 'https://git.example/acme/app.git', branch: main, credential: '${secret:GIT_TOKEN}'}\n")})
     async with sessions() as session:
         secret_store = SecretStore(name="billing")
         session.add(secret_store)

@@ -352,7 +352,7 @@ what it is, and giving it another agent.
   is an agent at all (or a line in `notes`, a sentence in a role, a `model`), then writes
   the role in the setup skill's order and makes the roles divide the tickets, since
   routing reads each agent's name, role and tools (agent-routing.md §3). It states what a
-  role cannot hold: repositories, `push`, env and network belong to the project, so only
+  role cannot hold: repositories (and what their credentials may do), env and network belong to the project, so only
   connections and their tokens separate agents. Publishing waits for the admin in two
   cases: a new key (intake rejects tasks while a referenced key is missing), and a
   project's second agent (agent-routing.md §6: without an OpenAI key a task that names no

@@ -18,7 +18,6 @@ from exradius.environment import (
     RepoFact,
     ServiceFact,
     build_environment_text,
-    can_push,
     config_environment_text,
     public_url,
     service_settings,
@@ -40,9 +39,9 @@ from tests.test_api import API_CONFIG, admin, client, control, make_run, setup_c
 # The environment section ---------------------------------------------------------------------
 
 REPOS = [
-    RepoFact("bank-of-anthos", "main", "https://x-access-token:ghp_SECRET@github.com/musabeytekin/bank-of-anthos.git", True),
-    RepoFact("platform-config", "main", "https://github.com/acme/platform-config.git?token=QSECRET#frag", False),
-    RepoFact("legacy", "develop", "git@github.com:acme/legacy.git", False),
+    RepoFact("bank-of-anthos", "main", "https://x-access-token:ghp_SECRET@github.com/musabeytekin/bank-of-anthos.git"),
+    RepoFact("platform-config", "main", "https://github.com/acme/platform-config.git?token=QSECRET#frag"),
+    RepoFact("legacy", "develop", "git@github.com:acme/legacy.git"),
 ]
 SERVICES = [ServiceFact("postgres", "postgres:16", (5432,),
                         ("POSTGRES_USER=app", "POSTGRES_DB=app", "POSTGRES_PASSWORD=$DB_PASSWORD")),
@@ -56,9 +55,9 @@ You run unattended in a Linux container built from the image bank-of-anthos-dev:
 You start in the working directory. Each folder in it is a git clone of one
 repository, checked out on the branch listed for it, with origin set to the real remote:
 
-- bank-of-anthos: branch main, origin https://github.com/musabeytekin/bank-of-anthos.git, pushing allowed
-- platform-config: branch main, origin https://github.com/acme/platform-config.git, pushing NOT allowed
-- legacy: branch develop, origin git@github.com:acme/legacy.git, pushing NOT allowed
+- bank-of-anthos: branch main, origin https://github.com/musabeytekin/bank-of-anthos.git
+- platform-config: branch main, origin https://github.com/acme/platform-config.git
+- legacy: branch develop, origin git@github.com:acme/legacy.git
 
 Changes left uncommitted in these clones are lost. If your work changes a repository,
 commit it there on a new branch whose name starts with the task id shown in the task
@@ -223,11 +222,6 @@ def test_public_url_strips_credentials(url, public):
     assert public_url(url) == public
 
 
-def test_pushing_needs_permission_a_secret_and_https():
-    assert can_push("https://h/a.git", True, True)
-    assert not can_push("https://h/a.git", True, False)
-    assert not can_push("https://h/a.git", False, True)
-    assert not can_push("git@h:a.git", True, True)
 
 
 ENV_CONFIG = """\
@@ -235,7 +229,7 @@ version: 2
 project: {slug: bank}
 secret_store: bank
 repositories:
-  - {name: b-repo, url: "https://u:ghp_x@github.com/acme/b.git", credential: "${secret:GH}", push: true}
+  - {name: b-repo, url: "https://u:ghp_x@github.com/acme/b.git", credential: "${secret:GH}"}
   - {name: a-repo, url: "https://github.com/acme/a.git", branch: main}
 services:
   postgres:
@@ -269,8 +263,9 @@ def test_environment_text_from_the_config():
     text = config_environment_text(config, "exradius-project-default:0.1.0")
     assert "built from the image bank-of-anthos-dev:latest." in text
     # File order; a repository without a branch is on the default one.
-    assert "- b-repo: the default branch, origin https://github.com/acme/b.git, pushing allowed\n" \
-           "- a-repo: branch main, origin https://github.com/acme/a.git, pushing NOT allowed" in text
+    assert "- b-repo: the default branch, origin https://github.com/acme/b.git\n" \
+           "- a-repo: branch main, origin https://github.com/acme/a.git\n" in text
+    assert "pushing allowed" not in text and "NOT allowed" not in text
     assert "- postgres (postgres:16) on port 5432, POSTGRES_USER=app, POSTGRES_PASSWORD=$DB_PASSWORD, " \
            "ODD=<a secret you do not have>\n" \
            "- redis (redis:7) on port 6379\n" \
@@ -316,7 +311,7 @@ def test_internal_spec_carries_environment_and_model(client, admin, sync_db, tmp
     body = client.get(f"/internal/runs/{run.id}/spec", headers={"Authorization": "Bearer tok"}).json()
     assert body["model"] == "claude-sonnet-5-5"
     assert body["environment_text"].startswith("# Your environment\n\nYou run unattended")
-    assert "- api: branch main, origin https://git.example/api.git, pushing NOT allowed" in body["environment_text"]
+    assert "- api: branch main, origin https://git.example/api.git\n" in body["environment_text"]
     assert body["environment_text"].endswith("Notes from the project's maintainers:\nBe careful.")
 
 

@@ -52,7 +52,6 @@ _config = yaml.safe_load(API_CONFIG)
 _config["environments"]["bug-fixer"]["network"] = {"allow": ["registry.npmjs.org", "*.pythonhosted.org"]}
 _config["connections"]["status"] = {"url": "https://status.example/mcp"}
 _config["environments"]["bug-fixer"]["connections"].append("status")
-_config["repositories"][0]["push"] = True
 _config["repositories"].append({"name": "wiki", "url": "https://git.example/wiki.git"})
 _config["environments"]["bug-fixer"]["repositories"].append("wiki")
 CONFIG = yaml.safe_dump(_config, sort_keys=False)
@@ -105,8 +104,8 @@ def test_a_task_runs_policy(client, admin, sync_db, tmp_path, reviews, provider)
     assert policy["model"] == {"url": "https://api.anthropic.com", "headers": {"x-api-key": "sk-ant-real"}}
     basic = "Basic " + base64.b64encode(b"x-access-token:ghp_secret").decode()
     assert policy["repositories"] == [
-        {"url": "https://git.example/api.git", "push": True, "headers": {"Authorization": basic}},
-        {"url": "https://git.example/wiki.git", "push": False, "headers": {}},
+        {"url": "https://git.example/api.git", "headers": {"Authorization": basic}},
+        {"url": "https://git.example/wiki.git", "headers": {}},
     ]
     # Only the HTTP connection with a secret header has a route; the other one's host is allowed.
     assert policy["connections"] == [

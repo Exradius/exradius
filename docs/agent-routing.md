@@ -62,7 +62,7 @@ A profile is what the decision knows about one agent:
   schemas are left out: they are long and say how to call a tool, not what it is for.
 - **Not in a profile:** the built-in `exradius` tools and the runtime's own tools (every
   agent has them); model, provider and identity (they do not say what the agent is for);
-  repositories and `push` (they belong to the project, so every agent of it has the same).
+  repositories (they belong to the project, so every agent of it has the same).
 
 ### 3.1 Tool lists
 

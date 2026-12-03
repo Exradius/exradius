@@ -49,8 +49,8 @@ You run unattended in a Linux container built from the image bank-of-anthos-dev:
 You start in the working directory. Each folder in it is a git clone of one
 repository, checked out on the branch listed for it, with origin set to the real remote:
 
-- bank-of-anthos: branch main, origin https://github.com/musabeytekin/bank-of-anthos.git, pushing allowed
-- platform-config: branch main, origin https://github.com/acme/platform-config.git, pushing NOT allowed
+- bank-of-anthos: branch main, origin https://github.com/musabeytekin/bank-of-anthos.git
+- platform-config: branch main, origin https://github.com/acme/platform-config.git
 
 Changes left uncommitted in these clones are lost. If your work changes a repository,
 commit it there on a new branch whose name starts with the task id shown in the task
@@ -93,8 +93,11 @@ or write in the result survives.
 Sources:
 
 - **Repositories**: `repositories` rows of the project (`name`, `branch`, `url` with any
-  credentials stripped, `push_allowed`), then the fixed git delivery paragraph
-  (`environment.GIT_DELIVERY`); both only when there is a repository.
+  credentials stripped), then the fixed git delivery paragraph
+  (`environment.GIT_DELIVERY`); both only when there is a repository. Until 2026-12-03 each
+  line also said "pushing allowed" or "pushing NOT allowed" from the repository's `push`
+  setting; the setting is removed (config-repo.md §2), and a push the credential may not
+  make is refused by the host, which the delivery paragraph covers.
 - **Not available**: fixed text. The agent discovers installed tools itself (`which`,
   `--version`); Exradius lists only what it cannot discover: there is no Docker daemon even
   if a client is present, no Kubernetes, no sudo, no package installation.

@@ -51,7 +51,6 @@ repositories:
     url: https://github.com/musabeytekin/bank-of-anthos.git
     branch: main
     credential: ${secret:GITHUB_TOKEN}
-    push: true
 services:
   postgres:
     image: postgres:16
@@ -212,7 +211,7 @@ Choices:
 - `UV_LINK_MODE: copy`: uv cannot hard-link from the cache folder into a `.venv` in `/work` (separate mounts) and copies anyway; this only silences its warning.
 - `services.postgres` with `pg_isready -h 127.0.0.1`: a TCP check, so readiness is not reported during the image's init-time socket-only server.
 - `DATABASE_URL` in each environment's `env` uses the same `${secret:DB_PASSWORD}` as the service: one store key, consistent on both sides.
-- `credential` + `push: true` on the repository and the `github` catalog connection share `GITHUB_TOKEN`: one token to clone, push and open pull requests.
+- `credential` on the repository and the `github` catalog connection share `GITHUB_TOKEN`: one token, with Contents write, to clone, push and open pull requests.
 - `network.allow`: Maven Central and PyPI, so an agent can add a dependency and Maven can resolve the plugins a test run fetches on first use. The Google mirror is there because this build tries it before Maven Central: the first tasks had 215 refused requests to it on the task page's Network tab, each a slow failure before the fallback.
 - `notes`: where tests live and how to run them, which a new engineer would be told on day one; the schemas' location because the database starts empty.
 - The developer's `role` opens with the tickets it takes, because Exradius reads roles to pick an agent when a task names none; then when the work is done (the tests ran, or the result says why not) and how it is delivered (a pull request, opened by the agent).
@@ -236,7 +235,6 @@ repositories:
     url: https://github.com/musabeytekin/outline.git
     branch: main
     credential: ${secret:GITHUB_TOKEN}
-    push: true
 services:
   postgres:
     image: postgres:16
@@ -415,12 +413,10 @@ repositories:
     url: https://github.com/musabeytekin/saleor.git
     branch: main
     credential: ${secret:GITHUB_TOKEN}
-    push: true
   - name: saleor-dashboard
     url: https://github.com/musabeytekin/saleor-dashboard.git
     branch: main
     credential: ${secret:GITHUB_TOKEN}
-    push: true
 services:
   postgres:
     image: postgres:15-alpine
@@ -581,7 +577,7 @@ RUN npm install -g corepack@latest \
 
 Choices:
 
-- Two `repositories`: the API and the dashboard release separately; both are cloned under `/work`, each with push allowed, and the role asks for one pull request per repository.
+- Two `repositories`: the API and the dashboard release separately; both are cloned under `/work`, each with a credential that may push, and the role asks for one pull request per repository.
 - `FROM python:3.12-bookworm`: the API's `requires-python`; Node 24 from NodeSource for the dashboard on top, because one workstation serves both repositories.
 - `libpq-dev postgresql-client gettext`: what the API's test suite and its Django commands call (`psql`, `msgfmt`).
 - `COPY --from=ghcr.io/astral-sh/uv:0.13.7`: the first Verify failed with uv 0.9.7, which cannot parse the `exclude-newer = "3 weeks"` in Saleor's `pyproject.toml`; 0.13.7 can.
@@ -614,7 +610,6 @@ repositories:
     url: https://github.com/musabeytekin/plane.git
     branch: preview
     credential: ${secret:GITHUB_TOKEN}
-    push: true
 services:
   postgres:
     image: postgres:15.7-alpine
@@ -915,4 +910,4 @@ Choices:
 - Services from stock images (with a `command` where compose has one) and a TCP-based `ready` check; secrets only for values that are really secret, referenced the same way in the service and in `env`.
 - `network.allow` with the registries of the package managers in setup, plus whatever the check showed the build reaching first (a mirror); nothing listed "just in case".
 - `notes` that give each area's check commands as they work in a run, with the fast form for one file or package, and say what cannot run there.
-- `developer` (push, pull request, an environment with the `github` connection) and `scout` (read-only, an environment without connections) agents, each role opening with the tickets the agent takes and, for the developer, ending with when the work is done and how it is delivered. All four push; a project with `push: false` drops the `github` connection, the token and the role's delivery sentence, and a project without secrets has no `secret_store`.
+- `developer` (push, pull request, an environment with the `github` connection) and `scout` (read-only, an environment without connections) agents, each role opening with the tickets the agent takes and, for the developer, ending with when the work is done and how it is delivered. All four push; a project whose agents must not push gives the repositories a read-only token (or none, when they are public) and drops the `github` connection and the role's delivery sentence, and a project without secrets has no `secret_store`.

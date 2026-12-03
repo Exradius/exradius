@@ -87,7 +87,7 @@ def test_verify_run():
     assert spec["workstation"] == {"image": "node:22", "setup": ["npm ci"], "memory": "512Mi", "env": [
         {"name": "PLAIN", "value": "1"}, {"name": "API_URL", "secretKey": "env.API_URL"}]}
     # No repository credential: the clones go through the egress proxy's git route.
-    assert spec["repositories"] == [{"folder": "web", "url": "https://git.example/acme/web.git", "push": False}]
+    assert spec["repositories"] == [{"folder": "web", "url": "https://git.example/acme/web.git"}]
     assert spec["git"]["env"] == spec["git"]["setupEnv"]  # no agent identity in a verify pod
     assert objects.secret == {"token": "tok", "env.API_URL": "https://user:hunter2@api.example"}
     assert "hunter2" not in json.dumps(run) and "user:pw" not in json.dumps(run)

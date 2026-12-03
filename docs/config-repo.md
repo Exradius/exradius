@@ -48,7 +48,6 @@ repositories:
     url: https://github.com/acme/bank-of-anthos.git
     branch: main
     credential: ${secret:GITHUB_TOKEN}
-    push: true
 services:
   postgres:
     image: postgres:16
@@ -157,6 +156,11 @@ Rules:
   `services.*.env`, `environments.*.env`, `connections.*` (`config`, `env`, `headers`). Nowhere else.
   `NAME` matches `[A-Za-z0-9_.-]+`. The set of names referenced is the project's
   **required keys**; it is computed from the file, never declared.
+- A repository's `credential` serves fetches and pushes alike: an agent can push wherever
+  it may write (agent-identity.md §4). There is no `push` key. It existed until
+  2026-12-03 (default false; the egress proxy refused a push without it); a file that
+  still has it is rejected with `repositories[n].push: removed: ...`, not as an unknown
+  key, and the config version stayed 2.
 - Secrets never appear in the environment section, in the panel, in events or in logs.
   Env values that contain a secret reference are shown as `$NAME`-style placeholders
   the way `environment.py` already does for service settings.

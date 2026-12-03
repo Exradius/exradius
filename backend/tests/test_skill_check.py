@@ -27,7 +27,7 @@ from pydantic import BaseModel
 from tests.config_factory import compose_config
 from tests.config_factory import compose_config
 from exradius import catalog, network
-from exradius.schemas.project_config import ProjectConfig, parse_config
+from exradius.schemas.project_config import REMOVED_KEYS, ProjectConfig, parse_config
 
 SCRIPT = Path(__file__).resolve().parents[2] / "skill" / "skills" / "exradius-project" / "scripts" / "exradius_check.py"
 
@@ -63,7 +63,6 @@ repositories:
     url: https://github.com/acme/app.git
     branch: main
     credential: ${secret:APP_TOKEN}
-    push: true
 services:
   postgres:
     image: postgres:16
@@ -815,7 +814,7 @@ version: 2
 project: {slug: p}
 secret_store: s
 repositories:
-  - {name: app, url: https://example.com/app.git, credential: "${secret:T}", push: true}
+  - {name: app, url: https://example.com/app.git, credential: "${secret:T}"}
   - {name: lib, url: https://example.com/lib.git}
 workstations:
   dev: {image: node:24}
@@ -937,7 +936,8 @@ V2_SAME = {
         raw["environments"]["empty"].update(connections=["spare"]),
         raw["environments"]["dev"]["connections"].append("spare")),
     "a repository twice in the file": lambda raw: raw["repositories"].append({"name": "app", "url": "https://x"}),
-    "push without a credential": lambda raw: raw["repositories"][1].update(push=True),
+    "push, which was removed": lambda raw: raw["repositories"][1].update(push=True),
+    "push: false, which was removed": lambda raw: raw["repositories"][0].update(push=False),
     "a credential written in the file": lambda raw: raw["repositories"][1].update(credential="abc"),
     "a host twice in network.allow": _put("environments", "dev", "network", {"allow": ["pypi.org", "pypi.org"]}),
 }
@@ -972,6 +972,14 @@ def test_version_two_refuses_what_the_backend_refuses(check, name):
     config, errors, _warnings, _required = check.validate(check.load_yaml(text))
     assert backend.config is None and config is None
     assert [e.split(":")[0] for e in errors] == [e.split(":")[0] for e in backend.errors]
+
+
+def test_removed_keys_match_the_backend(check):
+    """A removed key's message is the backend's, word for word."""
+    assert check.REMOVED_KEYS == {
+        lst: {key: message for (where, key), message in REMOVED_KEYS.items() if where == lst}
+        for lst in {where for where, _key in REMOVED_KEYS}
+    }
 
 
 def test_version_two_accepts_minimal_environments(check):

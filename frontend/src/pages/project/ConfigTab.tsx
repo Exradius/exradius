@@ -113,7 +113,7 @@ export function ConfigView({ project, catalog, onReread, rereading, onReplaceHoo
             {repos.length === 0 ? <None /> : (
               <Table.Root>
                 <Table.Head>
-                  <tr><Table.Th>Folder</Table.Th><Table.Th>URL</Table.Th><Table.Th>Branch</Table.Th><Table.Th>Credential</Table.Th><Table.Th>Push</Table.Th></tr>
+                  <tr><Table.Th>Folder</Table.Th><Table.Th>URL</Table.Th><Table.Th>Branch</Table.Th><Table.Th>Credential</Table.Th></tr>
                 </Table.Head>
                 <tbody>
                   {repos.map((r, i) => (
@@ -122,7 +122,6 @@ export function ConfigView({ project, catalog, onReread, rereading, onReplaceHoo
                       <Table.Td><Mono className="break-all text-xs text-muted">{r.url}</Mono></Table.Td>
                       <Table.Td>{r.branch ? <Mono className="text-xs">{r.branch}</Mono> : <Dim>remote default</Dim>}</Table.Td>
                       <Table.Td>{r.credential ? <Mono className="text-xs text-muted">{r.credential}</Mono> : <Dim>anonymous</Dim>}</Table.Td>
-                      <Table.Td>{r.push ? <Chip tone="accent">push</Chip> : <Dim>read only</Dim>}</Table.Td>
                     </Table.Row>
                   ))}
                 </tbody>

@@ -611,6 +611,15 @@ IDENTITY_NAME = re.compile(r"^[^<>\x00-\x1f]+$")
 IDENTITY_EMAIL = re.compile(r"^[^@<>\s]+@[^@<>\s]+$")
 MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/\[\]-]*$")
 RESERVED_SERVICES = ("api", "workstation", "localhost")
+REMOVED_KEYS = {
+    "repositories": {
+        "push": "removed: a repository's credential is used for fetching and pushing alike, so what it "
+                "allows decides whether agents can push (give a read-only credential to prevent it); "
+                "delete this key",
+    },
+}
+"""Keys that existed once, by list: their own message instead of "unknown key"
+(``REMOVED_KEYS`` in Exradius)."""
 MAX_SERVICE_NAME = 55
 """A service's container in a run is ``service-<name>``, a DNS label of at most 63 characters."""
 MEMORY = re.compile(r"^([0-9]+(?:\.[0-9]+)?)([bkmgBKMG])$")
@@ -986,13 +995,14 @@ class Validator(object):
             return None
         return value
 
-    def mapping(self, path, value, known, required=()):
+    def mapping(self, path, value, known, required=(), removed=None):
+        """``removed``: keys that existed once, with their own message instead of "unknown key"."""
         if not isinstance(value, dict):
             self.err(path, "must be a mapping")
             return None
         for key in value:
             if key not in known:
-                self.err(path + (key,), "unknown key")
+                self.err(path + (key,), (removed or {}).get(key, "unknown key"))
         for key in required:
             if key not in value:
                 self.err(path + (key,), "required")
@@ -1085,7 +1095,7 @@ class Config(object):
         self.slug = None
         self.name = None
         self.store = None
-        self.repositories = []  # dicts: name, url, branch, push, credential
+        self.repositories = []  # dicts: name, url, branch, credential
         self.memory = None  # resources.memory, a Docker size string
         self.workstation = {}  # image, dockerfile, context (repository paths), setup, cache
         self.services = {}  # name -> dict: image, dockerfile, context, env, ports, ready, memory, command
@@ -1284,9 +1294,10 @@ def _validate_plan(raw, config_dir, lookup, check_secrets=True, check_launchers=
             repos = []
         for index, repo in enumerate(repos):
             p = ("repositories", index)
-            if v.mapping(p, repo, ("name", "url", "branch", "credential", "push"), required=("name", "url")) is None:
+            if v.mapping(p, repo, ("name", "url", "branch", "credential"), required=("name", "url"),
+                         removed=REMOVED_KEYS["repositories"]) is None:
                 continue
-            item = {"name": None, "url": None, "branch": None, "push": False, "credential": None}
+            item = {"name": None, "url": None, "branch": None, "credential": None}
             if "name" in repo:
                 item["name"] = v.text(p + ("name",), repo["name"], FOLDER, max_len=255)
             if "url" in repo:
@@ -1295,14 +1306,10 @@ def _validate_plan(raw, config_dir, lookup, check_secrets=True, check_launchers=
                 item["branch"] = v.text(p + ("branch",), repo["branch"], numbers=True)
             if repo.get("credential") is not None:
                 item["credential"] = v.text(p + ("credential",), repo["credential"])
-            if "push" in repo:
-                item["push"] = v.boolean(p + ("push",), repo["push"])
             if item["name"] in folders:
                 v.err(p + ("name",), "duplicate repository name %r" % item["name"])
             if item["name"]:
                 folders.add(item["name"])
-            if item["push"] and not item["credential"]:
-                v.err(p + ("push",), "needs a credential")
             if item["credential"] and not SECRET_REF.search(item["credential"]):
                 warnings.append("%s.credential: written in the file; use ${secret:NAME}" % fmt_path(p))
             cfg.repositories.append(item)

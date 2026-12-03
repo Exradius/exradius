@@ -20,7 +20,6 @@ repositories:
   - name: app
     url: https://github.com/example/app.git
     credential: ${secret:GITHUB_TOKEN}
-    push: true
 
 workstations:
   development:
@@ -92,7 +91,10 @@ and setup commands must exist in the corresponding repositories.
 ## Selection and defaults
 
 - `repositories` remains a list of named repository definitions. `workstations`,
-  `services` and `connections` are catalogs keyed by name.
+  `services` and `connections` are catalogs keyed by name. A repository's `credential`
+  serves fetches and pushes alike; there is no `push` setting (removed 2026-12-03,
+  config-repo.md §2), so an environment that must not push selects a repository
+  definition whose credential is read-only.
 - Each environment's `repositories`, `services` and `connections` are ordered lists of
   catalog names. Omitted lists and `[]` both select nothing. Duplicate or missing
   references are errors.

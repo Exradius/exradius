@@ -243,7 +243,8 @@ in pods; the "Exradius's own egress proxy" entry in `ideas.md`.
 - Through the proxy, a host not on the list is refused in the agent phase, with a `403` that
   names it, and allowed during setup.
 - `env` in the agent's shell shows no model key and no git token. Clone, fetch and push to a
-  `push: true` repository work; a push to a `push: false` one is refused by the proxy.
+  `push: true` repository work; a push to a `push: false` one is refused by the proxy. (The
+  `push` setting was removed on 2026-12-03: the credential alone decides, config-repo.md §2.)
 - An `api_key` provider and an `oauth_token` provider both work through `ANTHROPIC_BASE_URL`.
   This is the main unverified assumption of the design.
 - An HTTP MCP connection with a secret header works without the header in the pod.
@@ -256,7 +257,7 @@ in pods; the "Exradius's own egress proxy" entry in `ideas.md`.
 - The user sends a task that tries a host not on the list and sees the refusal, in the result
   and on the task page.
 - Inspect a run's environment together.
-- Push from a `push: false` repository.
+- Push from a `push: false` repository (a setting removed since, 2026-12-03).
 
 ## Phase 5: isolation
 

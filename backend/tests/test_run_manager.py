@@ -339,7 +339,7 @@ async def test_repositories_and_setup_go_into_the_spec(
         "resources: {memory: 6g}\n"
         "workstation:\n  image: acme/node:22\n  setup: [npm ci, make check]\n"
         "repositories:\n"
-        "  - {name: app, url: 'https://git.example/acme/app.git', branch: feature, credential: '${secret:GIT}', push: true}\n"
+        "  - {name: app, url: 'https://git.example/acme/app.git', branch: feature, credential: '${secret:GIT}'}\n"
         "  - {name: docs, url: 'https://git.example/acme/docs.git'}\n"
     ))
     await add_store(sessions, box, "billing", GIT="ghp_token")
@@ -352,8 +352,8 @@ async def test_repositories_and_setup_go_into_the_spec(
     assert spec["workstation"]["setup"] == ["npm ci", "make check"]
     assert spec["workstation"]["memory"] == "6Gi"
     assert spec["repositories"] == [
-        {"folder": "app", "url": "https://git.example/acme/app.git", "push": True, "branch": "feature"},
-        {"folder": "docs", "url": "https://git.example/acme/docs.git", "push": False},
+        {"folder": "app", "url": "https://git.example/acme/app.git", "branch": "feature"},
+        {"folder": "docs", "url": "https://git.example/acme/docs.git"},
     ]
     assert spec["git"]["setupEnv"] == [{"name": "GIT_CONFIG_COUNT", "value": "1"},
                                        {"name": "GIT_CONFIG_KEY_0", "value": "safe.directory"},

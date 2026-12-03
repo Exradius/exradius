@@ -164,7 +164,7 @@ spec:
       - {name: DATABASE_URL, secretKey: env.DATABASE_URL}
     caches: [{path: /home/runner/.cache/uv, name: 0-cache_uv}]   # caches/<name> on the project volume
   repositories:
-    - {folder: saleor, url: "https://github.com/acme/saleor.git", branch: main, push: true}   # no credential: §10
+    - {folder: saleor, url: "https://github.com/acme/saleor.git", branch: main}   # no credential: §10
   services:
     - name: db
       image: postgres:16
@@ -602,7 +602,7 @@ past that point knows where a value came from.
 | Secret | Phases 1–3 | From phase 4 |
 |---|---|---|
 | model credential (provider) | per-run Secret → env (`ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN`), as today | **never in the pod.** `ANTHROPIC_BASE_URL` points at the proxy and the variable holds `placeholder`; the proxy swaps in the provider's credential (`oauth_token` checked end to end on 2026-11-10; `api_key` so far only by the header Claude Code sends, §26) |
-| repository credential (clone, push) | per-run Secret → `http.extraHeader` for clones, the command-line credential helper for push | **never in the pod.** `insteadOf` to the proxy, which injects it and refuses `git-receive-pack` for a repository without `push: true` |
+| repository credential (clone, push) | per-run Secret → `http.extraHeader` for clones, the command-line credential helper for push | **never in the pod.** `insteadOf` to the proxy, which injects it for fetches and pushes alike; the git host decides what it may do (until 2026-12-03 the proxy also refused `git-receive-pack` for a repository without `push: true`) |
 | HTTP connection headers with `${secret:…}` | in `/spec`, as today | the api gives the pod the proxy's `/mcp/<name>` route without those headers (in `/spec` and the verify spec); the proxy adds them |
 | stdio connection env (`GITHUB_TOKEN` for a local server, a postgres DSN) | in `/spec`, as today | the same. The server process needs it, so the agent can read it; a known gap, as today |
 | `env` and service `env` values with secrets | per-run Secret, referenced by key | the same. Services need them at container start |
@@ -692,10 +692,11 @@ Every request of a run or build pod goes through `exradius-egress`, a Go binary
   - `/anthropic/...` → the provider's endpoint, with `x-api-key` (an API key) or
     `Authorization: Bearer` (a subscription token); agent phase only;
   - `/git/<host[:port]><path>/...` → the repository, with HTTP Basic; git's own paths only
-    (`info/refs`, `git-upload-pack`, `git-receive-pack`, `HEAD`, `objects/`, `info/`); a push
-    to a repository without `push: true` gets an `ERR` packet, which git prints as `fatal:
-    remote error: pushing to <url> is not allowed for this task (push: false)`; an upstream
-    `401` becomes a `403`, so git never prompts; both phases;
+    (`info/refs`, `git-upload-pack`, `git-receive-pack`, `HEAD`, `objects/`, `info/`), a push
+    as a fetch: whether it lands is the credential's business on the git host; an upstream
+    `401` becomes a `403`, so git never prompts; both phases. (Until 2026-12-03 a push to a
+    repository without the config's `push: true` got an `ERR` packet from the proxy; the
+    setting is removed, config-repo.md §2);
   - `/mcp/<connection>` → an HTTP connection whose headers hold a secret, with those
     headers; agent phase only;
   - `GET /phase` → what the proxy sees of the calling pod (`{"run", "pod", "phase"}`).
@@ -703,9 +704,8 @@ Every request of a run or build pod goes through `exradius-egress`, a Go binary
   A route matches its repository or connection by a prefix of the path, so a path the
   upstream would resolve differently is refused with `400` before anything is matched. That
   covers a dot or empty segment, a backslash, and an encoded slash, dot, backslash or percent
-  sign. Without the refusal, `<repo>/objects/../git-receive-pack` would be a push the push
-  check never sees, and `<repo>/objects/../../<other>` another repository with this one's
-  credential. git, Claude Code and MCP clients send none of these.
+  sign. Without the refusal, `<repo>/objects/../../<other>` would be another repository with
+  this one's credential, and `/mcp/<name>/../admin` another path on a connection's host. git, Claude Code and MCP clients send none of these.
 - **The pod's variables** (operator, §7.8), in every run container after the project's own:
   `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` (`localhost`, `127.0.0.1`, `::1`, every service
   name, the api's internal host and the proxy's), the same in lower case, and
@@ -736,7 +736,7 @@ waits up to 10 s for it, then is refused.
   address, and NetworkPolicy keeps pods of other namespaces off the proxy.
 - **A run's policy** comes from `GET /internal/egress/runs/{run}` on the api (§9): the agent
   phase's hosts, the model route with the provider's credential (`runs.provider_id`; a
-  probe's test provider), each repository with its credential and `push`, and each HTTP
+  probe's test provider), each repository with its credential, and each HTTP
   connection with secret headers. Verify Runs get no model route. It is cached in memory per
   pod for five minutes (a replaced credential takes effect then), dropped when the pod goes,
   and never written. A failed refresh keeps the last one; an ended run gets none. The
@@ -1603,7 +1603,9 @@ Details decided while building the egress proxy, NetworkPolicy and credential in
   task page showed the 215 refusals.
 - **Paths on the routes are refused, not cleaned,** when they hold a dot or empty segment or
   an encoded separator (§11). Found in review: the git route matched the repository by
-  prefix, so `objects/../git-receive-pack` passed both the git-path check and the push check.
+  prefix, so `objects/../git-receive-pack` passed both the git-path check and the push check
+  (removed with the `push` setting on 2026-12-03; the path refusal stays for the
+  repositories and connections).
   github.com answers `403` to such paths, but a self-hosted forge behind a proxy that
   resolves dot segments would not.
 - **`git remote -v` shows the route**, because git expands `insteadOf` there; `origin` in the
@@ -1621,7 +1623,7 @@ Details decided while building the egress proxy, NetworkPolicy and credential in
   - `example.com` was allowed in setup and refused in the agent phase with the `403` that
     names it, and `pypi.org` (listed) was allowed;
   - the clone and a fetch through the git route worked, and a push was refused (`push:
-    false`).
+    false`, a setting removed on 2026-12-03).
 - **Ubuntu 26.04 hosts:** on the k3s server the stack's Postgres never finished `initdb`. The
   host's `kernel.apparmor_restrict_unprivileged_unconfined=1` makes containerd's default
   profile stack with `unconfined`, and the kernel then denied signals between a container's

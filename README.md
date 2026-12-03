@@ -219,8 +219,7 @@ repositories:
   - name: plane
     url: https://github.com/acme/plane.git
     branch: preview
-    credential: "${secret:GITHUB_TOKEN}"
-    push: true
+    credential: "${secret:GITHUB_TOKEN}"   # fetches and pushes: its permissions decide
 
 workstation:
   dockerfile: docker/workstation.Dockerfile
@@ -390,7 +389,7 @@ The design notes in [`docs/`](docs) describe how Exradius works and why:
 | [run-environment.md](docs/run-environment.md) | what is enforced inside a run: hooks, credentials, memory, caches |
 | [agent-routing.md](docs/agent-routing.md) | how Exradius picks an agent when a task names none |
 | [integration-api.md](docs/integration-api.md) | the API bridges use: directory, config hooks, bridge status |
-| [agent-identity.md](docs/agent-identity.md) | agents' git identities, trailers and push rights |
+| [agent-identity.md](docs/agent-identity.md) | agents' git identities, trailers and how pushes reach the host |
 | [runtime-bundles.md](docs/runtime-bundles.md) | the relocatable agent runtime mounted into run pods |
 | [setup-and-verify.md](docs/setup-and-verify.md) | Verify, its diagnoses, and the setup skill |
 | [providers.md](docs/providers.md) | model providers and credential tests |

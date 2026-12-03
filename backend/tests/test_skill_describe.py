@@ -27,7 +27,6 @@ repositories:
 - name: shop
   url: https://github.com/acme/shop.git
   credential: ${secret:GITHUB_TOKEN}
-  push: true
 - name: docs
   url: https://github.com/acme/docs.git
   branch: trunk
@@ -182,8 +181,9 @@ def test_connections_keys_hosts_and_who_uses_them(describe, capsys, config):
         "+ docs: custom stdio, npx -y @acme/docs-mcp@1.4.2; keys DOCS_TOKEN",
         "github-read: catalog github;",
         "used by reviewer",
-        "shop: https://github.com/acme/shop.git, branch the remote's default, agents may push, credential GITHUB_TOKEN",
-        "docs: https://github.com/acme/docs.git, branch trunk, read-only (agents attach a patch), no credential",
+        "shop: https://github.com/acme/shop.git, branch the remote's default, credential GITHUB_TOKEN (fetches, and pushes "
+        "when it allows them)",
+        "docs: https://github.com/acme/docs.git, branch trunk, no credential (public; agents attach a patch)",
         "postgres: postgres:16, ports 5432, ready by tcp 5432",
         "memory   6g",
         "plain    DATABASE_URL",
@@ -247,7 +247,7 @@ def test_definitions_say_which_environments_select_them(describe, capsys, config
         "postgres: postgres:16, ports 5432, ready by tcp 5432; selected by developer, reviewer",
         "Environment developer: agents developer",
         "Environment reviewer: agents reviewer",
-        "repos    shop (push), docs (read-only)",
+        "repos    shop, docs",
         "image    node:22 (workstation default)",
         "cache    kept across this environment's runs: ~/.npm",
         "tools    github-read, tracker",

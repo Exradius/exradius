@@ -10,8 +10,8 @@ of them is a secret. The workstation container gets:
   (``exradius.runner.gitconfig``);
 - ``core.hooksPath`` pointing at the bundle's read-only hooks dispatcher;
 - for each http(s) repository, ``url.<proxy route>.insteadOf=<url>``: fetches and pushes go
-  to the egress proxy, which adds the repository's credential and refuses a push to a
-  repository without ``push: true``. No credential is in the pod.
+  to the egress proxy, which adds the repository's credential; what that credential allows
+  decides whether a push succeeds. No credential is in the pod.
 
 All of it except the identity is git command-line config (``GIT_CONFIG_COUNT``/
 ``GIT_CONFIG_KEY_<n>``/``GIT_CONFIG_VALUE_<n>``), which ranks above every config file, so a

@@ -163,10 +163,12 @@ the new one first, and an existing role only by the smallest edit that separates
 Keep that table; step 5 shows it.
 
 **What limits an agent.** The role tells an agent what to do; it does not stop it. What
-an agent can do follows its selected environment: repositories and their `push` settings,
-workstation, services, variables, network and MCP connections. A role alone does not
-remove a capability. For a reviewer, select a repository definition with `push: false`
-and MCP connections with appropriately restricted credentials. Separate environments
+an agent can do follows its selected environment and the credentials in it: repositories
+(whether a push lands is up to the repository's `credential`), workstation, services,
+variables, network and MCP connections. A role alone does not remove a capability. For a
+reviewer that must not push, select a repository definition whose `credential` is a
+read-only token (or none, for a public repository), and MCP connections with
+appropriately restricted credentials. Separate environments
 when capabilities differ; changing a shared environment changes every agent using it.
 A tools-only environment selects no repositories or services. The built-in shell and
 file tools remain available even in an empty environment.

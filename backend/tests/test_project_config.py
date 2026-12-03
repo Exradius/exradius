@@ -33,7 +33,7 @@ from exradius.resolve import (
     repo_specs,
     workstation_environment,
 )
-from exradius.schemas.project_config import parse_config
+from exradius.schemas.project_config import REMOVED_KEYS, parse_config
 from exradius.worker.builds import BuildJob, build_jobs, content_hash, image_tag
 from tests.config_factory import compose_config
 from tests.conftest import commit_config, git, make_config_repo
@@ -50,7 +50,6 @@ repositories:
   url: https://github.com/acme/bank-of-anthos.git
   branch: main
   credential: ${secret:GITHUB_TOKEN}
-  push: true
 services:
   postgres:
     image: postgres:16
@@ -160,7 +159,7 @@ def test_the_design_example_parses():
     assert result.store == "bank-platform"
     config = result.config
     assert config.project.display_name == "Bank of Anthos"
-    assert config.repositories[0].push is True and config.services["postgres"].ready.command == ["pg_isready", "-U", "app"]
+    assert config.repositories[0].credential == "${secret:GITHUB_TOKEN}" and config.services["postgres"].ready.command == ["pg_isready", "-U", "app"]
     assert config.agents["developer"].provider == "main" and config.agent_name("scout") == "Scout"
     assert config.identity("developer") == ("Developer", "dev-bot@acme.com")
     assert config.identity("scout") == ("Scout", "scout@bank.exradius.local")
@@ -197,7 +196,6 @@ def test_flow_mappings_need_quoted_secrets():
     (MINIMAL.replace("agents:\n  a: {environment: a}\n", "agents: {}\n"), "agents: at least one agent is required"),
     (MINIMAL.replace("agents:\n  a: {environment: a}\n", ""), "agents: required"),
     (MINIMAL + "secret_store: Bad\n", "secret_store: must match ^[a-z][a-z0-9-]*$"),
-    (compose_config(MINIMAL, "repositories:\n  - {name: a, url: u, push: 'yes'}\n"), "repositories[0].push: must be true or false"),
     (compose_config(MINIMAL, "env: {A: true}\n"), "environments.a.env.A: write true, false, yes or no in quotes: the value must be a string"),
     (compose_config(MINIMAL, "env: {1A: x}\n"), "environments.a.env.1A (key): must match ^[A-Za-z_][A-Za-z0-9_]*$"),
     (compose_config(MINIMAL, "services:\n  db: {image: x, ports: [70000]}\n"), "services.db.ports[0]: Input should be less than or equal to 65535"),
@@ -268,7 +266,13 @@ def test_malformed_and_storeless_references():
 
 
 def test_repository_rules():
-    assert errors(compose_config(MINIMAL, "repositories:\n  - {name: a, url: u, push: true}\n")) == ["repositories[0].push: needs a credential"]
+    # push was removed: the credential decides. A config that still has it says why.
+    for value in ("true", "false"):
+        assert errors(compose_config(MINIMAL, f"repositories:\n  - {{name: a, url: u, push: {value}}}\n")) == [
+            "repositories[0].push: " + REMOVED_KEYS[("repositories", "push")]
+        ]
+    assert REMOVED_KEYS[("repositories", "push")].startswith("removed: a repository's credential is used for "
+                                                             "fetching and pushing alike")
     assert warnings(compose_config(MINIMAL, "repositories:\n  - {name: a, url: u, credential: ghp_literal}\n")) == [
         "repositories[0].credential: written in the file; use ${secret:NAME}"
     ]
@@ -406,7 +410,7 @@ def test_connection_specs_resolve_from_the_store():
     env = workstation_environment(config.for_agent("developer"), secrets)
     assert env == {"DB_PASSWORD": "pw", "DATABASE_URL": "postgres://app:pw@postgres:5432/app"}
     [repo] = repo_specs(config, secrets)
-    assert (repo.auth, repo.push_allowed, repo.branch) == ("ghp_1", True, "main")
+    assert (repo.auth, repo.branch) == ("ghp_1", "main")
     assert repo_specs(config, None)[0].auth is None
 
 

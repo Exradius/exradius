@@ -76,7 +76,7 @@ func taskRun() *v1.Run {
 		{Name: "JAVA_TOOL_OPTIONS", Value: "-Xmx2g"},     // kept, before the proxy's options
 	}
 	run.Spec.Repositories = []v1.RepositorySpec{
-		{Folder: "saleor", URL: "https://github.com/acme/saleor.git", Branch: "main", Push: true},
+		{Folder: "saleor", URL: "https://github.com/acme/saleor.git", Branch: "main"},
 		{Folder: "Dashboard.UI", URL: "https://github.com/acme/dashboard.git"},
 	}
 	run.Spec.Workstation.Caches = []v1.CacheSpec{

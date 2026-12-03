@@ -170,7 +170,6 @@ class EgressRoute(BaseModel):
 
 class EgressRepository(BaseModel):
     url: str
-    push: bool
     headers: dict[str, str] = Field(default_factory=dict)
 
 

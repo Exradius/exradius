@@ -69,19 +69,12 @@ def public_url(url: str) -> str:
     return urlunsplit((parts.scheme, host, parts.path, "", ""))
 
 
-def can_push(url: str, push: bool, has_credential: bool) -> bool:
-    """Whether runs get push credentials for this remote (docs/agent-identity.md §4:
-    ``push``, a credential and an http(s) URL)."""
-    return push and has_credential and url.split("://", 1)[0].lower() in ("http", "https")
-
-
 @dataclass(frozen=True)
 class RepoFact:
     name: str
     branch: str | None
     """``None``: the remote's default branch."""
     url: str
-    push: bool
 
 
 NOT_EXPORTED = "<a secret you do not have>"
@@ -126,8 +119,7 @@ def build_environment_text(
                      "repository, checked out on the branch listed for it, with origin set to the real remote:")
         parts.append(
             "\n".join(
-                f"- {r.name}: {f'branch {r.branch}' if r.branch else 'the default branch'}, origin {public_url(r.url)}, "
-                + ("pushing allowed" if r.push else "pushing NOT allowed")
+                f"- {r.name}: {f'branch {r.branch}' if r.branch else 'the default branch'}, origin {public_url(r.url)}"
                 for r in repositories
             )
         )
@@ -176,7 +168,7 @@ def config_environment_text(config: ProjectConfig | ExecutionPlan, default_image
     return build_environment_text(
         image=station.dockerfile if station.dockerfile else f"the image {station.image or default_image}",
         repositories=[
-            RepoFact(r.name, r.branch, r.url, can_push(r.url, r.push, bool(r.credential)))
+            RepoFact(r.name, r.branch, r.url)
             for r in config.repositories
         ],
         services=[

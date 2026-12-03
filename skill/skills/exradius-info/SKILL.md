@@ -50,8 +50,8 @@ bash ${CLAUDE_SKILL_DIR}/scripts/describe.sh [--agent <slug>] <config folder>
 It prints the file as Exradius reads it, with the defaults filled in: per agent the
 model, the provider, the git author, its environment, the tools and how the role opens
 (`--agent` prints one agent with its role in full and its environment); the definitions
-(connections with how each runs and the keys it needs, repositories with branch, push
-and credential key, workstations, services), each with the environments that select it
+(connections with how each runs and the keys it needs, repositories with branch and
+credential key, workstations, services), each with the environments that select it
 and the agents that so get it; per environment what a run gets (code, image, memory,
 setup commands, caches, services, tools, variable names, the hosts the agent may reach,
 the keys it needs); the secret keys with every place that references them. It needs git
@@ -73,7 +73,7 @@ three kinds, and saying which is part of the answer:
 - **A default Exradius applies**: the file leaves it out and the rule is fixed. The
   agent's name is its slug capitalised, its git address is
   `<agent>@<project slug>.exradius.local`, a repository without `branch` uses the
-  remote's default branch, a repository without `push: true` is read-only.
+  remote's default branch, a repository without `credential` is fetched anonymously.
 - **Decided by the install**: the file leaves it out and the admin's install fills it.
   Name where it shows.
 
@@ -82,8 +82,8 @@ three kinds, and saying which is part of the answer:
 | Which model does an agent use? | `agents.<slug>.model`. Not set: the runtime's default model on the agent's provider, which the file does not name. The panel's Providers page shows, in a provider's test result, the model that answered |
 | Which provider, whose key? | `agents.<slug>.provider`, a provider slug of the install. Not set: the install's default provider (the Providers page marks it). The credential is never in the file |
 | What can an agent do? | Its tools: Claude Code's own (read, edit, run commands in the workstation), the built-in `exradius` tools, and the tools selected by its environment. A connection's exact tool list comes from the server: the project's Verify tab shows it |
-| Can it push or open pull requests? | Pushing is per repository, `repositories[].push`, for the repositories the agent's environment selects ("repos" in its block). A pull request also needs a connection that can open one (`github`, `gitlab`) among that environment's connections, and a token allowed to; the token's permissions are not in the file |
-| What may it not do? | A role's "never" is an instruction, not a lock. What holds an agent back is what its environment lacks: a repository, `push`, a connection, a host on the network list |
+| Can it push or open pull requests? | It can push to a repository its environment selects ("repos" in its block) when that repository's `credential` may write; the file names the key, not its permissions (the admin README's Secrets table should say). There is no `push` setting any more: a repository without a credential, or with a read-only one, cannot take a push, and the agent attaches a patch. A pull request also needs a connection that can open one (`github`, `gitlab`) among that environment's connections, and a token allowed to |
+| What may it not do? | A role's "never" is an instruction, not a lock. What holds an agent back is what its environment lacks (a repository, a connection, a host on the network list) and what its credentials may not do (a read-only repository token) |
 | What can it reach on the network? | Its model, the repositories its environment selects (git only), its connections, and the "allowed" hosts of its environment's block. The install can allow more for every project; the file does not show that. Setup reaches any public host |
 | Which secrets does the project need? | The "Secrets" section: every key and where it is referenced, and the store that must hold them. One agent's runs need only the "keys" of its environment's block. Whether the store has them is the admin's: the project's Secrets tab |
 | What does an agent work on: code, services, a setup? | Its environment's block: "repos", "services", "setup". "none" is an answer: an agent can run without code (tools only) or without setup and services (it reads the source) |

@@ -220,3 +220,11 @@ installs from the lockfile. Look for two things:
 - **What the install changed.** A catalog connection that Exradius no longer has shows
   as a `--validate` error; a host the admin's install now allows or refuses does not
   show at all. The developer or the admin says so.
+- **A key Exradius removed.** `--validate` reports it as `removed: <why>` rather than as
+  an unknown key. `repositories[].push` is one (December 2026): the repository's
+  `credential` serves fetches and pushes alike, and Exradius no longer refuses a push.
+  Delete every `push:` line. A repository that had `push: false` (or no `push`) and a
+  credential that can write is now one agents can push to: say so to the developer, and
+  the admin README's line for that repository and the token's permissions (Contents:
+  read for a read-only token) change with it. Roles and `notes` that said a repository
+  is read-only because of `push` now say it because of the token, or go.

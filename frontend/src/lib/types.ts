@@ -12,7 +12,6 @@ export interface ConfigRepository {
   name: string; url: string; branch?: string | null;
   /** As the API returns it: a `$NAME` placeholder, never a value. */
   credential?: string | null;
-  push?: boolean | null;
 }
 export interface ConfigWorkstation {
   image?: string | null; dockerfile?: string | null; context?: string | null;

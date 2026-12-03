@@ -1,6 +1,6 @@
 {
   "name": "exradius",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Configure Exradius agents and their environments: select repositories, service containers and MCP connections, validate each environment locally, maintain configs, and explain agent capabilities.",
   "author": {
     "name": "musabeytekin"

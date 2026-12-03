@@ -120,7 +120,12 @@ the tests never touch may not belong in the file.
 
 **Exradius and this skill.** Run `bash ${CLAUDE_SKILL_DIR}/scripts/check.sh --validate
 <config folder>`: an error here is a key or a catalog entry that changed in Exradius
-since the file was written (references/schema.md says what replaces it). Validate against the current schema only (`version: 2`): a file in an
+since the file was written (references/schema.md says what replaces it). A key Exradius
+removed says so in its error ("removed: ..."); delete it. `repositories[].push` is one:
+a repository's `credential` now serves fetches and pushes alike, so drop every `push:`
+line, and where it was `false` (or absent) on a repository whose credential can write,
+tell the developer that agents can now push there unless the token is made read-only;
+the admin README's repository and token lines follow. Validate against the current schema only (`version: 2`): a file in an
 earlier format is rejected as a whole, by Exradius as by the check, and is written
 again with the setup skill rather than patched here. Review the affected environments and the
 agents using each one. Keep image definitions in `workstations`, resource definitions
@@ -193,7 +198,9 @@ Ask the developer only what the code cannot answer, in one round, each question 
 default you would use (the AskUserQuestion tool when it is available):
 
 - a repository that appeared (a submodule, a second checkout in CI, a path dependency):
-  does it belong to the project, and may agents push to it? Default: add it read-only;
+  does it belong to the project, and may agents push to it (a token that may write, in
+  the store)? Default: add it with no credential when it is public, else with a
+  read-only token;
 - a change in the team's guide that forbids or restricts agents, or a delivery procedure
   that now contradicts the config: quoted, with what follows. No default, and `notes`
   never tell an agent to ignore the guide;

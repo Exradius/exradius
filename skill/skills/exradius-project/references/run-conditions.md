@@ -101,8 +101,8 @@ agent's container are containers of that pod.
   project's volume, before the services and the setup commands. An environment that
   selects none has an empty `/work`. Git runs with
   `safe.directory=*` (set through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0`),
-  so ownership warnings do not occur. The agent's git identity and push credential are
-  configured by Exradius.
+  so ownership warnings do not occur. The agent's git identity and the route that adds the
+  repository's credential are configured by Exradius.
 
 ## The environment
 

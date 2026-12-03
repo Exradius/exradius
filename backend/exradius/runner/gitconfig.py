@@ -82,7 +82,7 @@ def managed_config(name: str, email: str) -> str:
     lines = [
         "# Written by the Exradius runner at every start; edits here are lost.",
         "# Use `git config --global` instead: that writes the including file, which is kept.",
-        "# The hooks path and push credentials are git command-line config (GIT_CONFIG_COUNT).",
+        "# The hooks path and the repositories' proxy routes are git command-line config (GIT_CONFIG_COUNT).",
         "[user]",
         f"\tname = {_quote(name)}",
         f"\temail = {_quote(email)}",

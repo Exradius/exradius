@@ -200,10 +200,13 @@ func TestGitThroughTheProxy(t *testing.T) {
 	}
 	root := t.TempDir()
 	work := t.TempDir()
+	// The proxy does not tell a push from a fetch: what the credential may do is the git
+	// host's to decide. Here the host takes pushes to rw.git only, as a read-only token
+	// would for ro.git.
 	for _, name := range []string{"rw.git", "ro.git"} {
 		mustGit(t, root, "init", "--bare", "-b", "main", name)
-		mustGit(t, filepath.Join(root, name), "config", "http.receivepack", "true")
 	}
+	mustGit(t, filepath.Join(root, "rw.git"), "config", "http.receivepack", "true")
 	seed := filepath.Join(work, "seed")
 	mustGit(t, work, "init", "-b", "main", "seed")
 	if err := os.WriteFile(filepath.Join(seed, "README"), []byte("hi\n"), 0o644); err != nil {
@@ -218,8 +221,8 @@ func TestGitThroughTheProxy(t *testing.T) {
 	host := strings.TrimPrefix(server.URL, "http://")
 	auth := map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:repo-token"))}
 	h := newHarness(t, PhaseSetup, &Policy{Repositories: []Repository{
-		{URL: server.URL + "/rw.git", Push: true, Headers: auth},
-		{URL: server.URL + "/ro.git", Push: false, Headers: auth},
+		{URL: server.URL + "/rw.git", Headers: auth},
+		{URL: server.URL + "/ro.git", Headers: auth},
 	}})
 	insteadOf := func(name string) []string {
 		return []string{"-c", "url." + h.reverse.URL + "/git/" + host + "/" + name + ".insteadOf=" + server.URL + "/" + name}
@@ -232,7 +235,8 @@ func TestGitThroughTheProxy(t *testing.T) {
 		t.Fatalf("origin %q", got)
 	}
 
-	// Push in the agent phase: allowed for push: true, refused with git's own message for push: false.
+	// Push in the agent phase: the proxy lets both through with the credential; the host
+	// takes one and refuses the other.
 	h.setPhase(PhaseAgent)
 	for _, name := range []string{"rw", "ro"} {
 		dir := filepath.Join(work, name)
@@ -248,8 +252,8 @@ func TestGitThroughTheProxy(t *testing.T) {
 		t.Fatalf("the pushed branch is not there: %q", out)
 	}
 	out, err := gitCmd(t, filepath.Join(work, "ro"), append(insteadOf("ro.git"), "push", "origin", "T-1-change")...)
-	if err == nil || !strings.Contains(out, "remote error: pushing to "+server.URL+"/ro.git is not allowed for this task (push: false)") {
-		t.Fatalf("push to a push: false repository: %v\n%s", err, out)
+	if err == nil || !strings.Contains(out, "403") {
+		t.Fatalf("push the host refuses: %v\n%s", err, out)
 	}
 	if out := mustGit(t, root, "--git-dir", filepath.Join(root, "ro.git"), "branch", "--list", "T-1-change"); strings.TrimSpace(out) != "" {
 		t.Fatal("the refused push reached the repository")
@@ -262,19 +266,23 @@ func TestGitThroughTheProxy(t *testing.T) {
 			t.Fatalf("a request reached the git server without the credential: %v", *seen)
 		}
 	}
-	var refused []Record
+	// The proxy refused nothing; the host's refusal is recorded as its status.
+	forbidden := 0
 	for _, r := range h.records(t) {
-		if !r.Allowed {
-			refused = append(refused, r)
+		if !r.Allowed || r.Route != "git" {
+			t.Fatalf("record %+v", r)
+		}
+		if r.Status == http.StatusForbidden {
+			forbidden++
 		}
 	}
-	if len(refused) != 1 || refused[0].Route != "git" || !strings.Contains(refused[0].Reason, "push: false") {
-		t.Fatalf("refused records %+v", refused)
+	if forbidden == 0 {
+		t.Fatal("no record of the host's refusal")
 	}
 }
 
 func TestGitRouteRefusesOtherPathsAndRepositories(t *testing.T) {
-	h := newHarness(t, PhaseAgent, &Policy{Repositories: []Repository{{URL: "https://github.com/acme/app.git", Push: true}}})
+	h := newHarness(t, PhaseAgent, &Policy{Repositories: []Repository{{URL: "https://github.com/acme/app.git"}}})
 	for path, want := range map[string]string{
 		"/git/github.com/acme/app.git/settings":       "only git's own requests",
 		"/git/github.com/acme/other.git/info/refs":    "not a repository of this run",
@@ -310,8 +318,8 @@ func TestARefusedRepositoryCredentialNeverPromptsGit(t *testing.T) {
 }
 
 // A path an upstream would resolve differently from the route's prefix match never leaves
-// the proxy: not a push to a push: false repository, not another repository with this one's
-// credential, not another path on a connection's host.
+// the proxy: not another repository with this one's credential, not another path on a
+// connection's host.
 func TestRoutesRefuseDotSegmentsAndEncodedSeparators(t *testing.T) {
 	var mu sync.Mutex
 	var reached []string
@@ -325,14 +333,14 @@ func TestRoutesRefuseDotSegmentsAndEncodedSeparators(t *testing.T) {
 	secret := map[string]string{"Authorization": "Bearer secret"}
 	h := newHarness(t, PhaseAgent, &Policy{
 		Repositories: []Repository{
-			{URL: upstream.URL + "/acme/rw.git", Push: true, Headers: secret},
-			{URL: upstream.URL + "/acme/ro.git", Push: false, Headers: secret},
+			{URL: upstream.URL + "/acme/rw.git", Headers: secret},
+			{URL: upstream.URL + "/acme/ro.git", Headers: secret},
 		},
 		Connections: []Connection{{Name: "tracker", URL: upstream.URL + "/mcp", Headers: secret}},
 	})
 	git := "/git/" + host + "/acme/"
 	for _, c := range []struct{ method, path string }{
-		// A push to the push: false repository that the push check would not see.
+		// Paths that leave the repository's own git paths.
 		{"POST", git + "ro.git/objects/../git-receive-pack"},
 		{"GET", git + "ro.git/objects/%2e%2e/info/refs?service=git-receive-pack"},
 		{"GET", git + "ro.git/objects/%2E%2E/info/refs?service=git-receive-pack"},
@@ -394,7 +402,7 @@ func TestRoutesAcceptCleanPaths(t *testing.T) {
 	defer upstream.Close()
 	host := strings.TrimPrefix(upstream.URL, "http://")
 	h := newHarness(t, PhaseAgent, &Policy{
-		Repositories: []Repository{{URL: upstream.URL + "/acme/my%20app.git", Push: true}},
+		Repositories: []Repository{{URL: upstream.URL + "/acme/my%20app.git"}},
 		Connections:  []Connection{{Name: "tracker", URL: upstream.URL + "/mcp/"}},
 	})
 	for _, path := range []string{

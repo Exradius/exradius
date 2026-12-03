@@ -143,11 +143,6 @@ spec:
                     folder:
                       minLength: 1
                       type: string
-                    push:
-                      description: |-
-                        Push is informative: the egress proxy, which holds the credential, refuses a push to
-                        a repository without it (docs/kubernetes.md §11).
-                      type: boolean
                     url:
                       minLength: 1
                       type: string

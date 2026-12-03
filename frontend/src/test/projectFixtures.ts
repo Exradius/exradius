@@ -7,8 +7,8 @@ export const BANK_CONFIG: ProjectConfig = {
   project: { slug: "bank", name: "Bank of Anthos", description: "Sample retail bank, Java and Python services." },
   secret_store: "bank-platform",
   repositories: [
-    { name: "bank-of-anthos", url: "https://github.com/acme/bank-of-anthos.git", branch: "main", credential: "$GITHUB_TOKEN", push: true },
-    { name: "docs", url: "https://github.com/acme/bank-docs.git", branch: null, credential: null, push: false },
+    { name: "bank-of-anthos", url: "https://github.com/acme/bank-of-anthos.git", branch: "main", credential: "$GITHUB_TOKEN" },
+    { name: "docs", url: "https://github.com/acme/bank-docs.git", branch: null, credential: null },
   ],
   workstations: { development: { dockerfile: "docker/workstation.Dockerfile", context: "docker/" } },
   environments: {

@@ -41,7 +41,7 @@ describe("config view", () => {
 
     const repos = section("Repositories");
     expect(within(repos).getByText("bank-of-anthos")).toBeInTheDocument();
-    expect(within(repos).getByText("push")).toBeInTheDocument();
+    expect(within(repos).queryByText("push")).toBeNull();
     expect(within(repos).getByText("remote default")).toBeInTheDocument();
     expect(within(repos).getByText("$GITHUB_TOKEN")).toBeInTheDocument();
 

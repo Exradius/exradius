@@ -146,10 +146,6 @@ type RepositorySpec struct {
 	// Branch to check out; empty is the remote's default branch.
 	// +optional
 	Branch string `json:"branch,omitempty"`
-	// Push is informative: the egress proxy, which holds the credential, refuses a push to
-	// a repository without it (docs/kubernetes.md §11).
-	// +optional
-	Push bool `json:"push,omitempty"`
 }
 
 // GitSpec is git configuration at the command-line level, computed by the worker.

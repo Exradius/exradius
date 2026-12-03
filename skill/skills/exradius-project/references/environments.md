@@ -20,7 +20,6 @@ repositories:
   - name: app
     url: https://github.com/example/app.git
     credential: ${secret:GITHUB_TOKEN}
-    push: true
 
 workstations:
   development:

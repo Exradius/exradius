@@ -173,7 +173,7 @@ def _repositories(config: ExecutionPlan) -> list[dict[str, Any]]:
     """The repositories, without credentials: clones go through the egress proxy."""
     repos = []
     for repo in config.repositories:
-        entry: dict[str, Any] = {"folder": repo.name, "url": repo.url, "push": repo.push}
+        entry: dict[str, Any] = {"folder": repo.name, "url": repo.url}
         if repo.branch:
             entry["branch"] = repo.branch
         repos.append(entry)

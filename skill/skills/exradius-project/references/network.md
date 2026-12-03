@@ -23,7 +23,7 @@ short names: each is a key of the environment being configured
 - **The services**: they are on the run's `localhost`.
 - **The model**: Exradius routes it; no pod holds the key.
 - **The repositories the environment selects**: git fetches and pushes go through a route that
-  adds the credential (a push only with `push: true`). Only git: a release download or an
+  adds the credential (a push lands when the credential may write). Only git: a release download or an
   API call to the same host (`github.com`, `api.github.com`) is an ordinary request and
   needs an entry.
 - **Connections selected by the environment**: a catalog entry brings its own hosts (the registry its

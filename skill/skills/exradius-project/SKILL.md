@@ -190,8 +190,10 @@ complete answer. Use the AskUserQuestion tool when it is available; otherwise on
 1. **Repositories**: do other repositories belong to the project (a frontend, a shared
    library)? Default: only the ones found.
 2. **Delivery**: may agents push branches and open pull requests? Default: yes for these
-   repositories (needs a token in the store), a pull request for every change, never a
-   push to the default branch.
+   repositories (needs a token in the store that may write), a pull request for every
+   change, never a push to the default branch. Whether a push lands is the token's
+   permission: a read-only token (or none, for a public repository) means the agents
+   attach a patch.
 3. **Where the config lives**: default a separate private repository `exradius-<slug>`
    under the same owner as the code. When the project has exactly one repository, offer
    `.exradius/exradius.yaml` inside it instead (one pull request, no second repository).
@@ -252,7 +254,9 @@ a boolean, a number-like version or a date, and every string with `${secret:...}
   languages and services.
 - **`repositories`**: `https://` URLs, `branch` set to the default branch,
   `credential: "${secret:GITHUB_TOKEN}"` (or the host's token) when the repository is
-  private or `push: true`. Public read-only repositories need none.
+  private or agents push to it; the credential serves fetches and pushes alike, so its
+  permissions decide whether agents can push. Public repositories nobody pushes to need
+  none. There is no `push` key (it was removed; a file that has one is rejected).
 - **`workstations.<name>`**: reusable image definitions with `dockerfile` (and optional
   `context`) or `image`. Select one with `environments.<name>.workstation`, or omit the
   selection to use the default image.
@@ -317,7 +321,8 @@ a boolean, a number-like version or a date, and every string with `${secret:...}
 ### Notes
 
 `notes` are quoted to every agent of the project on every task. The agent already has,
-generated from the file: the repositories with branch and push permission, the services
+generated from the file: the repositories with their branch and how to deliver work in them
+(commit on a branch named after the task, push, or attach a patch), the services
 with host, ports and non-secret settings, and the hosts it may reach. Do not repeat
 those. Write what a lead would tell a new engineer and what the file cannot say:
 
@@ -349,9 +354,10 @@ only the local check needed does not belong here.
 ### Roles
 
 A `role` is the last part of one agent's instructions, and when a task names no agent it
-is what Exradius reads to pick one. Exradius's own rules already tell every agent to work
-on a branch named after the task, to push or attach a patch, to ask only when a person
-alone can answer, and to submit a result. A role adds, in this order:
+is what Exradius reads to pick one. Exradius's own rules already tell every agent to ask
+only when a person alone can answer and to submit a result, and an agent with
+repositories is told to work on a branch named after the task and to push or attach a
+patch. A role adds, in this order:
 
 1. **which tickets the agent takes, and what it never does**, in its first sentence:
    "You take tickets that ask for a change to the code: bug fixes, features, refactors,
@@ -363,9 +369,10 @@ alone can answer, and to submit a result. A role adds, in this order:
    one could not;
 3. **what it shows as proof**, for every agent that changes code (below);
 4. **how it delivers**: after pushing, a pull request against the right branch, opened by
-   the agent with its GitHub or GitLab tool and linked in the result. With `push: false`
-   this item is one sentence or nothing: Exradius's rules already make the agent attach
-   a patch, and no `github` connection is needed for it.
+   the agent with its GitHub or GitLab tool and linked in the result. When the token may
+   not write, this item is one sentence or nothing: the environment section already makes
+   the agent attach a patch when its push is refused, and no `github` connection is
+   needed for it.
 
 Add a third agent only when the team has a kind of work with its own definition of done
 or its own environment (a reviewer that only comments, a triager with the tracker's

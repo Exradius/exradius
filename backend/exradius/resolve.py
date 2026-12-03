@@ -105,7 +105,6 @@ def repo_specs(config: ProjectConfig | ExecutionPlan, secrets: StoreValues | Non
             url=repo.url,
             branch=repo.branch,
             auth=substitute(repo.credential, secrets) if repo.credential and secrets is not None else None,
-            push_allowed=repo.push,
         )
         for repo in config.repositories
     ]

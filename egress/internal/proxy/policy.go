@@ -41,7 +41,6 @@ type Route struct {
 // Repository is one repository of the run.
 type Repository struct {
 	URL     string            `json:"url"`
-	Push    bool              `json:"push"`
 	Headers map[string]string `json:"headers"`
 }
 

@@ -61,8 +61,9 @@ func routeKind(urlPath string) string {
 // unsafePath is why a route refuses r's path, or "". A route picks its repository or
 // connection by a prefix of the decoded path and forwards the rest with that one's
 // credential, so a path that an upstream (or a proxy in front of it) would resolve
-// differently could leave the repository or the connection's path: "objects/../git-receive-pack"
-// is a push that the push check never sees, "objects/../../other.git" another repository.
+// differently could leave the repository or the connection's path: "objects/../../other.git"
+// is another repository with this one's credential, "/mcp/tracker/../admin" another path on
+// a connection's host.
 // git, Claude Code and MCP clients never send dot segments, empty segments or encoded
 // slashes, dots, backslashes or percent signs, so they are refused rather than cleaned.
 func unsafePath(r *http.Request) string {
@@ -103,8 +104,6 @@ func (p *Proxy) phase(w http.ResponseWriter, r *http.Request) {
 type target struct {
 	url     *url.URL
 	headers map[string]string
-	// gitPush is set for a git route that pushes (git-receive-pack).
-	gitPush bool
 }
 
 func (p *Proxy) route(w http.ResponseWriter, r *http.Request, kind string) {
@@ -153,13 +152,6 @@ func (p *Proxy) route(w http.ResponseWriter, r *http.Request, kind string) {
 		rec.Path = t.url.Path
 	}
 	if problem != "" {
-		if t != nil && t.gitPush && isRefsAdvertisement(r) {
-			// git prints an ERR packet of the advertisement as "remote error: <text>".
-			rec.Reason, rec.Status = problem, http.StatusOK
-			p.record(rec)
-			writeGitError(w, problem)
-			return
-		}
 		refuse(http.StatusForbidden, problem)
 		return
 	}
@@ -287,14 +279,6 @@ func isGitPath(suffix string) bool {
 	return false
 }
 
-func isPush(r *http.Request, suffix string) bool {
-	return suffix == "/git-receive-pack" || (suffix == "/info/refs" && r.URL.Query().Get("service") == "git-receive-pack")
-}
-
-func isRefsAdvertisement(r *http.Request) bool {
-	return strings.HasSuffix(r.URL.Path, "/info/refs")
-}
-
 func gitTarget(policy *Policy, r *http.Request) (*target, string) {
 	path := strings.TrimPrefix(r.URL.Path, GitPrefix)
 	for _, repo := range policy.Repositories {
@@ -308,31 +292,11 @@ func gitTarget(policy *Policy, r *http.Request) (*target, string) {
 		out.Path = strings.TrimRight(u.Path, "/") + suffix
 		out.RawPath = ""
 		out.RawQuery = r.URL.RawQuery
-		t := &target{url: &out, headers: repo.Headers, gitPush: isPush(r, suffix)}
+		t := &target{url: &out, headers: repo.Headers}
 		if !isGitPath(suffix) {
 			return t, "only git's own requests go to a repository"
-		}
-		if t.gitPush && !repo.Push {
-			return t, fmt.Sprintf("pushing to %s is not allowed for this task (push: false)", publicURL(u))
 		}
 		return t, ""
 	}
 	return nil, "not a repository of this run"
 }
-
-func publicURL(u *url.URL) string {
-	out := *u
-	out.User, out.RawQuery, out.Fragment = nil, "", ""
-	return out.String()
-}
-
-// writeGitError answers a ref advertisement with an ERR packet, which git shows as
-// "fatal: remote error: <message>".
-func writeGitError(w http.ResponseWriter, message string) {
-	w.Header().Set("Content-Type", "application/x-git-receive-pack-advertisement")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.WriteString(w, pktLine("# service=git-receive-pack\n")+"0000"+pktLine("ERR "+oneLine(message)+"\n"))
-}
-
-func pktLine(payload string) string { return fmt.Sprintf("%04x%s", len(payload)+4, payload) }

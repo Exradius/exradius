@@ -3,7 +3,7 @@
 ``GET /internal/egress/runs/{name}`` is what a run (a task's ``run-<id>``, a
 verification's ``verify-<id>``, a provider probe's ``probe-<id>``) may reach and with which
 credentials: the agent phase's host list, the model route with the provider's credential,
-each repository with its credential and push permission, and each HTTP connection whose
+each repository with its credential (for fetching and pushing alike), and each HTTP connection whose
 headers hold a secret. ``POST /internal/egress/records`` stores the proxy's batches of
 requests in ``egress_records``.
 
@@ -99,7 +99,7 @@ def _repositories(config: ExecutionPlan, secrets: StoreValues) -> list[i.EgressR
     out = []
     for repo in repo_specs(config, secrets):
         headers = {"Authorization": basic_header(repo.auth)} if repo.auth else {}
-        out.append(i.EgressRepository(url=repo.url, push=repo.push_allowed, headers=headers))
+        out.append(i.EgressRepository(url=repo.url, headers=headers))
     return out
 
 

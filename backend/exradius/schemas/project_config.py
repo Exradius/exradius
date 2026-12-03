@@ -121,9 +121,8 @@ class RepositoryDef(_Model):
     branch: Text | None = None
     """``None`` is the remote's default branch."""
     credential: str | None = None
-    """``${secret:NAME}``: a token or ``user:password``, for fetching and (with ``push``)
-    pushing. Never the host credential of the config repository."""
-    push: bool = False
+    """``${secret:NAME}``: a token or ``user:password``, for fetching and pushing alike.
+    Never the host credential of the config repository."""
 
 
 class _Image(_Model):
@@ -415,6 +414,15 @@ def _scan_secrets(raw: Any, errors: list[str]) -> list[str]:
     return sorted(names)
 
 
+REMOVED_KEYS = {
+    ("repositories", "push"): (
+        "removed: a repository's credential is used for fetching and pushing alike, so what it "
+        "allows decides whether agents can push (give a read-only credential to prevent it); "
+        "delete this key"
+    ),
+}
+"""Keys that existed once, by (list, key): their own message instead of "unknown key"."""
+
 _MESSAGES = {
     "extra_forbidden": "unknown key",
     "missing": "required",
@@ -438,6 +446,8 @@ def _pydantic_errors(exc: ValidationError) -> list[str]:
             message = f"must match {error['ctx']['pattern']}"
         elif kind == "too_short" and loc == ("agents",):
             message = "at least one agent is required"
+        elif kind == "extra_forbidden" and len(loc) >= 3 and (loc[-3], loc[-1]) in REMOVED_KEYS:
+            message = REMOVED_KEYS[(loc[-3], loc[-1])]
         elif kind in _MESSAGES:
             message = _MESSAGES[kind]
         else:
@@ -579,8 +589,6 @@ def _check(config: ProjectResources, config_dir: str, lookup: Lookup | None, err
         if repo.name in folders:
             errors.append(f"{where}.name: duplicate repository name {repo.name!r}")
         folders.add(repo.name)
-        if repo.push and not repo.credential:
-            errors.append(f"{where}.push: needs a credential")
         if repo.credential and not SECRET_REF.search(repo.credential):
             warnings.append(f"{where}.credential: written in the file; use ${{secret:NAME}}")
 

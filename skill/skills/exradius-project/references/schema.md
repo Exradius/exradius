@@ -46,7 +46,6 @@ repositories:
     url: https://github.com/acme/bank-of-anthos.git
     branch: main
     credential: ${secret:GITHUB_TOKEN}
-    push: true
 services:
   postgres:
     image: postgres:16
@@ -130,7 +129,7 @@ environments:
 ## Rules
 
 **Types are strict.** Unknown keys anywhere are errors (a typo never passes silently).
-`version` is the integer `2`, not `"2"`. `push` is `true`/`false`. `ports` and `tcp` are
+`version` is the integer `2`, not `"2"`. `ports` and `tcp` are
 integers from 1 to 65535. In `env`, service `env`, connection `config`, `headers` and
 `args`, numbers are turned into strings (as in compose files) but booleans are refused:
 write `"true"`, `"yes"`, `"on"` in quotes, because YAML reads them as booleans. A value YAML
@@ -296,10 +295,13 @@ The workstation also receives every secret that a selected service's env uses, u
 they are referenced. Secret values never appear in the agent's prompt, the panel or logs.
 
 **Repositories.** Cloned with their own `credential`; they never fall back to the
-credential Exradius uses for reading the config repository. `push: true` lets agents push
-with that credential; the agent is told, per repository, whether pushing is allowed. Work
-an agent does not push is lost when the task ends (Exradius reports unpushed commits but
-never commits or pushes for the agent). URLs must be `http(s)://`: git reaches a
+credential Exradius uses for reading the config repository. The same credential serves
+fetches and pushes: an agent can push wherever the credential may write, and a
+read-only token (or none, for a public repository) is how a project keeps agents from
+pushing; the agent then attaches a patch. There is no `push` key: it was removed in
+December 2026, and a file that still has one is rejected with a message saying so
+(delete the line). Work an agent does not push is lost when the task ends (Exradius
+reports unpushed commits but never commits or pushes for the agent). URLs must be `http(s)://`: git reaches a
 repository through the egress proxy, which adds the credential, and an SSH remote
 (`git@host:path`, `ssh://`) cannot go that way. No pod holds the credential, so
 `git remote -v` inside a run shows the proxy's route rather than the URL. Submodules and
@@ -312,17 +314,18 @@ variables and network are its environment's, so two agents that name the same
 environment differ only in the former. The agent's system prompt is Claude Code's preset, Exradius's operating
 rules, a generated "your environment" section, then `role`.
 
-- The operating rules are the same for every agent of every project. They already say:
-  each folder of the project directory is a git clone; work on a branch whose name starts
-  with the task id; push to `origin` when pushing is allowed, otherwise attach a patch;
-  ask through `request_information` only what a person alone can answer; end with
-  `submit_result`; nobody is watching, so decide and act; the directory is discarded
-  afterwards.
+- The operating rules are the same for every agent of every project, with or without
+  repositories. They say: ask through `request_information` only what a person alone can
+  answer; end with `submit_result`, attaching files with `artifact_upload`; nobody is
+  watching, so decide and act. They say nothing about git.
 - The environment section is generated on every run from what the agent's environment
-  selects: the image, each
-  repository with its branch and whether pushing is allowed, each service with its host
-  name, ports and non-secret settings (secrets as `$NAME`), the network line, then
-  `notes` quoted as the maintainers' notes.
+  selects: the image; each repository with its branch, followed (only when there are
+  repositories) by how work leaves them: each folder is a git clone, uncommitted changes
+  are lost, commit on a new branch whose name starts with the task id and push it to
+  `origin` (or continue on a pull request's branch when the task says so), attach a patch
+  when the push is refused; each service with its host name, ports and non-secret
+  settings (secrets as `$NAME`); the network line; that the directory is discarded
+  afterwards; then `notes` quoted as the maintainers' notes.
 - So `notes` and `role` carry only what neither of those says: `notes` what is true of
   the project for every agent (how to run the checks, where things are, what cannot run
   here), `role` what this agent is for, when its work is done and what it shows as

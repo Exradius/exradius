@@ -196,7 +196,7 @@ the smaller model". For a new agent the skill:
    reading every agent's name, role and tools, so the skill sorts real tickets by the
    first sentences alone and narrows a sentence where two agents could take the same;
 6. says what a role cannot hold: what an agent can do follows from its environment (the
-   repositories with their `push` setting, the services, the variables, the network and
+   repositories with their credentials, which decide whether a push lands, the services, the variables, the network and
    the connections with their tokens), and agents that share one share all of it;
 7. validates the file (the Docker check, for the environment concerned, only when a
    connection's launcher, the image or a command is new) and publishes with the go-ahead: after the admin added a new key,
@@ -308,6 +308,7 @@ The skill's references are the developer documentation for Exradius projects:
 
 | skill (plugin) | writes `exradius.yaml` |
 |---|---|
+| 0.10.0 | version 2 without `repositories[].push`: the credential decides whether agents push |
 | 0.9.0 | version 2; agent-selected environments, scoped resources and MCP connections |
 | 0.8.0 | version 1; `exradius-agent` and `exradius-info` |
 | 0.7.0 | version 1; roles that ask for proof from the running application, and a browser for projects with pages |
@@ -321,6 +322,17 @@ The skill's references are the developer documentation for Exradius projects:
 The current plugin reads and writes only version 2. The rows below 0.9.0 and the notes
 below its own describe earlier releases as they were: their root-level `workstation`,
 `resources`, `env` and `network` keys and an agent's `connections` list no longer exist.
+
+### 0.10.0
+
+- **`push` is gone.** Exradius removed `repositories[].push`: a repository's `credential`
+  serves fetches and pushes alike, and a read-only token is how a project keeps agents
+  from pushing. The check rejects the key with Exradius's own message ("removed: ..."),
+  `exradius-update` deletes it and tells the developer which repositories agents can now
+  push to, and `describe.sh` shows a repository's credential instead of a push flag.
+- **The prompt.** Exradius's operating rules no longer mention git; how work leaves a
+  repository is in the environment section, after the repository list, only for an
+  environment with repositories. The texts that describe the prompt say so.
 
 ### 0.9.0
 

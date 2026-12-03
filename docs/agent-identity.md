@@ -17,13 +17,15 @@ agents
   identity_name    display name; defaults to the agent's name
   identity_email   required; the user's choice (the panel suggests nothing, see onboarding §6)
 
-repositories
-  push_allowed     bool, default false
 ```
 
 Identity is who the agent is when it acts. Credentials stay where they are: on
-repositories (fetch and, with `push_allowed`, push) and on connections. There is no
-separate identity entity.
+repositories (fetch and push alike) and on connections. There is no separate identity
+entity.
+
+Until 2026-12-03 a repository also had `push_allowed` (the config's `repositories[].push`,
+default false), and the egress proxy refused a push to a repository without it. It is
+removed (§4): whether an agent can push is what the repository's credential allows.
 
 ## 3. What the worker does at container start
 
@@ -60,8 +62,15 @@ the pod:
   route, which adds the repository's credential as HTTP Basic (username: the part before `:`
   of a `user:token` secret, else `x-access-token`). Nothing is written into the clone's
   `.git/config`.
-- Without `push` (`push_allowed`) the proxy refuses the push itself; git prints `fatal:
-  remote error: pushing to <url> is not allowed for this task (push: false)`.
+- The proxy does not tell a push from a fetch: both go through with the credential, and the
+  git host decides what that credential may do. A project that does not want agents to
+  push gives the repository a read-only token (or none, for a public repository), or
+  prevents it on the host (branch protection, its own network rules); the agent then
+  attaches a patch, as the environment section tells it to when a push is refused.
+- Until 2026-12-03 the config had `repositories[].push` (default false) and the proxy
+  refused `git-receive-pack` for a repository without it, so a config that never wrote
+  `push` could not push even with a token that could. The key is removed; a config that
+  still has it is rejected with a message saying so.
 - Clones and mirror fetches use the same route in their own containers.
 - Until phase 4 the token went into `EXRADIUS_GIT_CREDENTIAL_<N>` with a command-line
   credential helper answering from it.
@@ -71,9 +80,8 @@ the pod:
 - `AgentIn`/`AgentUpdate`/`AgentOut` gain `identity_name` (optional, defaults to name)
   and `identity_email` (required on create; migration backfills existing agents with
   `<slug>@exradius.invalid` and the panel flags those for editing).
-- `RepositoryIn`/`RepositoryUpdate`/`RepositoryOut` gain `push_allowed`.
 - Agent form: an Identity section with name (prefilled from the agent name) and email.
-- Repository form: a "Allow push" toggle, enabled only when an auth secret is chosen, with
-  help text "the agent can push to this remote with the selected credential".
+- (Superseded: a repository's `push_allowed` and the panel's "Allow push" toggle went with
+  the config-repo model, and the setting itself on 2026-12-03, §4.)
 - Task detail: commits are not tracked by Exradius; the trailers are the link from git
   history back to the task.

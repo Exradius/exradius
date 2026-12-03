@@ -213,9 +213,7 @@ def describe(check, raw, cfg, errors, config_path, config_root, only_agent=None)
         say("Environment %s: %s" % (name, "agents %s" % ", ".join(users) if users else
                                     "no agent names it (Verify still checks it)"))
         chosen = names(body.get("repositories"))
-        say("  repos    %s" % (", ".join(
-            "%s (%s)" % (r, "push" if any(repo.get("name") == r and repo.get("push") is True for repo in repos)
-                         else "read-only") for r in chosen) if chosen else "none: /work holds no code"))
+        say("  repos    %s" % (", ".join(chosen) if chosen else "none: /work holds no code"))
         station = text(body.get("workstation"))
         if station is None:
             say("  image    not set in the file: Exradius's default image (Ubuntu 24.04 with git, curl, "
@@ -312,10 +310,10 @@ def describe(check, raw, cfg, errors, config_path, config_root, only_agent=None)
     say("Repositories (%d), each cloned into /work/<name>" % len(repos))
     for repo in repos:
         keys = secrets_in(check, repo.get("credential"))
-        say("  %s: %s, branch %s, %s, %s; %s" % (
+        say("  %s: %s, branch %s, %s; %s" % (
             repo.get("name"), repo.get("url"), text(repo.get("branch")) or "the remote's default",
-            "agents may push" if repo.get("push") is True else "read-only (agents attach a patch)",
-            "credential %s" % ", ".join(keys) if keys else "no credential (public)",
+            "credential %s (fetches, and pushes when it allows them)" % ", ".join(keys) if keys
+            else "no credential (public; agents attach a patch)",
             selected_by("repositories", repo.get("name"))))
     if not repos:
         say("  none")
