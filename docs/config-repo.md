@@ -585,7 +585,8 @@ runnable → build images (§4) → create the Run, whose pod (docs/kubernetes.m
 (environment-and-services.md §2), runs the setup commands and starts the workstation. The environment section (environment-and-
 services.md §1) is generated from the snapshot: image name (or `built from
 <dockerfile>`), repositories, services with their non-secret settings, notes. The
-operating rules (architecture §13) are unchanged. The agent's `role` is the system
+operating rules (architecture §13) are the same for every agent; how work leaves a repository
+is part of the environment section, present only with repositories. The agent's `role` is the system
 prompt's last part when present.
 
 Verify: "Read config" (commit, errors, warnings, missing keys) → "Build …" → the verify Run's

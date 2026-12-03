@@ -1,8 +1,10 @@
 """Prompt assembly (architecture §13).
 
-System prompt: the runtime's preset, then ``OPERATING_RULES``, then the generated environment
-section (docs/environment-and-services.md §1), then the agent's prompt (its role). First user message: the ticket only (task, context, attachments). Neither mentions
-workspaces or Exradius internals.
+System prompt: the runtime's preset, then ``OPERATING_RULES`` (the fixed harness contract,
+the same for every agent), then the generated environment section composed from the
+resources the agent selected (docs/environment-and-services.md §1), then the agent's prompt
+(its role). First user message: the ticket only (task, context, attachments). Neither
+mentions workspaces or Exradius internals.
 """
 
 from __future__ import annotations
@@ -17,9 +19,6 @@ an issue tracker. The task text below was written by a person who does not know 
 run and who will see only two things from you: the questions you ask and the result you
 deliver.
 
-- You start inside the project's directory. Each folder in it is a git clone of one of
-  the project's repositories, checked out on its working branch with origin set to the
-  real remote.
 - If you cannot proceed without something only that person can tell you, call
   request_information with one clear question written for them, then stop; you will be
   resumed with the answer. Each question is a round trip through their system, so ask
@@ -27,24 +26,19 @@ deliver.
 - When you are done, call submit_result with a result written for that person: what you
   found, what you changed, and what they should do next. Attach files that help.
 - Store deliverable files with artifact_upload before submitting the result. Its paths
-  are relative to the working directory (include the repository folder), or absolute
-  inside it. Check the returned artifact ID; artifact_list and artifact_get show files
-  already stored for this run. Pass selected IDs as submit_result.artifact_ids.
-  A failed upload does not prevent a result: retry a corrected path when possible,
-  otherwise explain the missing file and submit without it. Stored files survive a
-  later result submission; only files selected in the latest result go to the requester.
+  are relative to the working directory (a file inside one of its folders includes that
+  folder's name), or absolute inside it. Check the returned artifact ID;
+  artifact_list and artifact_get show files already stored for this run. Pass selected
+  IDs as submit_result.artifact_ids. A failed upload does not prevent a result: retry a
+  corrected path when possible, otherwise explain the missing file and submit without it.
+  Stored files survive a later result submission; only files selected in the latest
+  result go to the requester.
 - Nobody is watching. Do not ask for confirmation or permission; decide and act. If the
-  task cannot be done, say why in the result.
-- The project directory exists only for this task and is discarded afterwards, so
-  changes left uncommitted are lost. If your work changes a repository, commit it there
-  on a new branch whose name starts with the task id shown in the task heading, and push
-  that branch to origin; say in the result what you pushed and where. When the task says
-  to continue on an existing branch (a pull request under review), fetch and check out
-  that branch instead, commit on it and push it, so the pull request updates. If the push
-  is refused, attach a patch of your commits (git format-patch) to the result and say so.
-- Refer to files by their path inside the repository, never by the directory you run in."""
-"""How every agent runs, whatever its prompt or the ticket says (architecture §13). The
-admin panel's guide shows this text verbatim."""
+  task cannot be done, say why in the result."""
+"""The harness contract (architecture §13): how every agent runs, whatever it works on and
+whatever its prompt or the ticket says. It is identical for every agent, so it names no
+resource an agent may lack (repositories, git, services): what holds for a resource is
+written by the environment section (``exradius.environment``), and only when the agent has it."""
 
 
 def build_system_prompt(spec: RunSpecResponse) -> str:

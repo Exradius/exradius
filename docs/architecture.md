@@ -275,7 +275,7 @@ image. The container gets:
 
 The run moves to `running` when the workstation container starts.
 
-The runner fetches the run spec from the internal API (prompt, connections, task instructions, context, attachment list), assembles the Claude Agent SDK options and starts the session. The prompt is split as §13 describes: the system prompt is Claude Code's preset, then the fixed operating rules, then the agent's prompt; the first user message is only the ticket:
+The runner fetches the run spec from the internal API (prompt, connections, task instructions, context, attachment list), assembles the Claude Agent SDK options and starts the session. The prompt is split as §13 describes: the system prompt is Claude Code's preset, then the fixed operating rules, then the environment section, then the agent's prompt; the first user message is only the ticket:
 
 ```
 # Task <task id>
@@ -754,6 +754,24 @@ Exradius therefore owns the operating rules and injects them itself.
 generated environment section (`docs/environment-and-services.md` §1), then the agent's
 prompt (the role). **User message** = the task text, context and attachments only.
 
+There are no kinds of agents. Every agent's system prompt is built the same way, in three
+layers after the preset:
+
+1. **The harness contract**: the operating rules below, one fixed text that is identical for
+   every agent whatever it works on. It holds only what is true of every run: it is
+   unattended, the person sees only its questions and its result, how to ask
+   (`request_information`), how to deliver (`submit_result`, `artifact_upload` and artifact
+   ids), and that nobody is watching. It names no resource an agent may lack: no
+   repositories, git or services.
+2. **The environment section**, composed from the resources the agent selected: a resource
+   that is present contributes its paragraph, one that is absent contributes nothing. How
+   work leaves a repository (commit on a branch named after the task, push to origin, a patch
+   when the push is refused) is part of the repositories' paragraph, so an agent without
+   repositories reads no git text anywhere in what Exradius adds.
+3. **The role**: the agent's `role`, verbatim.
+
+Nothing in the code asks what kind of agent it is building a prompt for.
+
 Operating rules (fixed text, maintained in `exradius/runner/prompt.py`):
 
 ```
@@ -762,9 +780,6 @@ an issue tracker. The task text below was written by a person who does not know 
 run and who will see only two things from you: the questions you ask and the result you
 deliver.
 
-- You start inside the project's directory. Each folder in it is a git clone of one of
-  the project's repositories, checked out on its working branch with origin set to the
-  real remote.
 - If you cannot proceed without something only that person can tell you, call
   request_information with one clear question written for them, then stop; you will be
   resumed with the answer. Each question is a round trip through their system, so ask
@@ -772,30 +787,42 @@ deliver.
 - When you are done, call submit_result with a result written for that person: what you
   found, what you changed, and what they should do next. Attach files that help.
 - Store deliverable files with artifact_upload before submitting the result. Its paths
-  are relative to the working directory (include the repository folder), or absolute
-  inside it. Check the returned artifact ID; artifact_list and artifact_get show files
-  already stored for this run. Pass selected IDs as submit_result.artifact_ids.
-  A failed upload does not prevent a result: retry a corrected path when possible,
-  otherwise explain the missing file and submit without it. Stored files survive a
-  later result submission; only files selected in the latest result go to the requester.
+  are relative to the working directory (a file inside one of its folders includes that
+  folder's name), or absolute inside it. Check the returned artifact ID;
+  artifact_list and artifact_get show files already stored for this run. Pass selected
+  IDs as submit_result.artifact_ids. A failed upload does not prevent a result: retry a
+  corrected path when possible, otherwise explain the missing file and submit without it.
+  Stored files survive a later result submission; only files selected in the latest
+  result go to the requester.
 - Nobody is watching. Do not ask for confirmation or permission; decide and act. If the
   task cannot be done, say why in the result.
-- The project directory exists only for this task and is discarded afterwards, so
-  changes left uncommitted are lost. If your work changes a repository, commit it there
-  on a new branch whose name starts with the task id shown in the task heading, and push
-  that branch to origin; say in the result what you pushed and where. When the task says
-  to continue on an existing branch (a pull request under review), fetch and check out
-  that branch instead, commit on it and push it, so the pull request updates. If the push
-  is refused, attach a patch of your commits (git format-patch) to the result and say so.
-- Refer to files by their path inside the repository, never by the directory you run in.
 ```
+
+How work leaves the repositories (fixed text, `GIT_DELIVERY` in `exradius/environment.py`;
+in the environment section directly after the repository list, only when there is one):
+
+```
+Changes left uncommitted in these clones are lost. If your work changes a repository,
+commit it there on a new branch whose name starts with the task id shown in the task
+heading, and push that branch to origin; say in the result what you pushed and where.
+When the task says to continue on an existing branch (a pull request under review),
+fetch and check out that branch instead, commit on it and push it, so the pull request
+updates. If the push is refused, attach a patch of your commits (git format-patch) to the
+result and say so. Refer to files by their path inside the repository, never by the
+directory you run in.
+```
+
+Until 2026-12-03 the git text was part of the operating rules, with a first rule that the
+working directory's folders are git clones; that rule is now the repository list's
+introduction in the environment section.
 
 The user message layout: `# Task <task id>` (the id is the ticket key, which a developer
 would know), `# Context` (when present), `# Attachments` (when present). The resume message stays as it is. The agent's final assistant text is still
 recorded as the result summary when `submit_result` is not called.
 
-Admin-side consequences: starter prompts describe roles only and never mention the tools;
-the guide panel shows the operating rules verbatim so an admin knows they are injected.
+Admin-side consequences: starter prompts describe roles only and never mention the tools.
+The panel has no guide (config-repo.md §10 removed it); a task's detail shows its environment
+section verbatim ("What the agent was told about the project"), the git text included.
 
 ## 14. The run environment principle (agreed 2026-11-07)
 

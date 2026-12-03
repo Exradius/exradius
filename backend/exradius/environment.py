@@ -1,10 +1,12 @@
 """The generated environment section of the system prompt (docs/environment-and-services.md §1).
 
-Built from the project's config (docs/config-repo.md §9): the workstation (its image, or the
-Dockerfile it is built from), the repositories (URLs without credentials), the fixed "not
-available" line with the hosts the agent may reach (``exradius.network``, the list the
-egress proxy enforces), the services with their settings (secret values never: a secret
-appears as the variable that carries it) and the notes. It never names Exradius, and it
+Composed from the resources the agent selected (docs/config-repo.md §9): a resource that
+is present contributes its paragraph, one that is absent contributes nothing. The
+workstation (its image, or the Dockerfile it is built from); the repositories (URLs without
+credentials) with how work leaves them (``GIT_DELIVERY``); the fixed "not available" line
+with the hosts the agent may reach (``exradius.network``, the list the egress proxy
+enforces); the services with their settings (secret values never: a secret appears as the
+variable that carries it); the closing line; the notes. It never names Exradius, and it
 does not list installed tools: the agent discovers those itself.
 """
 
@@ -31,8 +33,26 @@ def network_line(hosts: list[str], repositories: bool) -> str:
     if repositories:
         return "Outbound network access is limited to the repositories above."
     return "There is no outbound network access."
+
+
+GIT_DELIVERY = """\
+Changes left uncommitted in these clones are lost. If your work changes a repository,
+commit it there on a new branch whose name starts with the task id shown in the task
+heading, and push that branch to origin; say in the result what you pushed and where.
+When the task says to continue on an existing branch (a pull request under review),
+fetch and check out that branch instead, commit on it and push it, so the pull request
+updates. If the push is refused, attach a patch of your commits (git format-patch) to the
+result and say so. Refer to files by their path inside the repository, never by the
+directory you run in."""
+"""How work leaves a repository: part of the repositories' paragraph, so an agent without
+repositories never reads it (architecture §13)."""
+
 CLOSING = (
     "The working directory is deleted when the task ends. Only what you push, attach to the result,\n"
+    "or write in the result survives."
+)
+CLOSING_WITHOUT_REPOSITORIES = (
+    "The working directory is deleted when the task ends. Only what you attach to the result\n"
     "or write in the result survives."
 )
 
@@ -102,7 +122,8 @@ def build_environment_text(
     intro = f"You run unattended in a Linux container built from {image}.\n"
     parts = [HEADING]
     if repositories:
-        parts.append(intro + "Each folder in the working directory is a git clone of one repository:")
+        parts.append(intro + "You start in the working directory. Each folder in it is a git clone of one\n"
+                     "repository, checked out on the branch listed for it, with origin set to the real remote:")
         parts.append(
             "\n".join(
                 f"- {r.name}: {f'branch {r.branch}' if r.branch else 'the default branch'}, origin {public_url(r.url)}, "
@@ -110,6 +131,7 @@ def build_environment_text(
                 for r in repositories
             )
         )
+        parts.append(GIT_DELIVERY)
     else:
         parts.append(intro + "The working directory contains no repositories.")
     parts.append(NOT_AVAILABLE + " " + network_line(list(hosts), bool(repositories)))
@@ -129,7 +151,7 @@ def build_environment_text(
             lines.append(SECRET_HINT)
         parts.append("\n".join(lines))
 
-    parts.append(CLOSING)
+    parts.append(CLOSING if repositories else CLOSING_WITHOUT_REPOSITORIES)
     if notes.strip():
         parts.append("Notes from the project's maintainers:\n" + notes.strip())
     return "\n\n".join(parts)

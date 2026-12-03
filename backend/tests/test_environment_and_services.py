@@ -13,6 +13,7 @@ import pytest
 from exradius.api import provider_routes
 from exradius.crypto import hash_token
 from exradius.environment import (
+    GIT_DELIVERY,
     NOT_AVAILABLE,
     RepoFact,
     ServiceFact,
@@ -52,11 +53,21 @@ EXPECTED = """\
 # Your environment
 
 You run unattended in a Linux container built from the image bank-of-anthos-dev:latest.
-Each folder in the working directory is a git clone of one repository:
+You start in the working directory. Each folder in it is a git clone of one
+repository, checked out on the branch listed for it, with origin set to the real remote:
 
 - bank-of-anthos: branch main, origin https://github.com/musabeytekin/bank-of-anthos.git, pushing allowed
 - platform-config: branch main, origin https://github.com/acme/platform-config.git, pushing NOT allowed
 - legacy: branch develop, origin git@github.com:acme/legacy.git, pushing NOT allowed
+
+Changes left uncommitted in these clones are lost. If your work changes a repository,
+commit it there on a new branch whose name starts with the task id shown in the task
+heading, and push that branch to origin; say in the result what you pushed and where.
+When the task says to continue on an existing branch (a pull request under review),
+fetch and check out that branch instead, commit on it and push it, so the pull request
+updates. If the push is refused, attach a patch of your commits (git format-patch) to the
+result and say so. Refer to files by their path inside the repository, never by the
+directory you run in.
 
 Not available: a Docker daemon, Kubernetes, sudo, installing packages. Outbound network access is limited to the repositories above.
 
@@ -111,10 +122,24 @@ def test_environment_text_without_services_notes_or_repositories():
         "You run unattended in a Linux container built from the image python:3.14.\n"
         "The working directory contains no repositories.\n\n"
         f"{NOT_AVAILABLE} There is no outbound network access.\n\n"
-        "The working directory is deleted when the task ends. Only what you push, attach to the result,\n"
+        "The working directory is deleted when the task ends. Only what you attach to the result\n"
         "or write in the result survives."
     )
     assert "Services running" not in text and "Notes from" not in text
+
+
+def test_an_agent_without_repositories_reads_no_git_text():
+    """Architecture §13: the rules and the environment section of an agent without
+    repositories say nothing about git, clones, branches or pushing."""
+    import re
+
+    services = [ServiceFact("postgres", "postgres:16", (5432,))]
+    text = build_environment_text(image="the image i", repositories=[], services=services, notes="",
+                                  hosts=["api.example.com"])
+    prompt = build_system_prompt(spec(environment_text=text))
+    words = re.findall(r"\b(git|repositor\w*|clones?|branch\w*|commit\w*|push\w*|patch\w*|origin)\b", prompt, re.I)
+    assert words == ["repositories"]  # "The working directory contains no repositories."
+    assert GIT_DELIVERY not in prompt
 
 
 def test_the_network_line_names_what_the_proxy_allows():

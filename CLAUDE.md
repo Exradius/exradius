@@ -226,13 +226,16 @@ status (steps, log tails, pull failures, cancel, pod lost, podGeneration, digest
 `worker/run_objects.py`, the Build spec with `worker/builds.py`: change both and the CRD in
 one commit.
 
-**Prompt layout (architecture §13, prompt.py).** System prompt = Claude Code's preset, then
-the fixed Exradius operating rules, then a generated `# Your environment` section from the
-snapshot (`environment.py`: image, repositories with branch and push, services with non-secret
-settings, notes), then the agent's optional `role`. The user message is `# Task <task id>`,
-context and attachments only. Tickets never mention Exradius; agents learn how they run from
-the rules alone (folders are git clones, branch name starts with the task id unless the task
-names a pull request's branch to continue, push to origin or attach a patch).
+**Prompt layout (architecture §13, prompt.py).** There are no kinds of agents. System prompt =
+Claude Code's preset, then the fixed Exradius operating rules (the harness contract, identical
+for every agent: unattended, `request_information`, `submit_result`, artifacts; no git), then a
+generated `# Your environment` section composed from the resources the agent selected
+(`environment.py`: image; repositories with branch, followed by the git delivery text: folders
+are git clones, branch name starts with the task id unless the task names a pull request's
+branch to continue, push to origin or attach a patch; services with non-secret settings;
+notes), then the agent's optional `role`. A resource that is absent contributes nothing, so an
+agent without repositories reads no git text. The user message is `# Task <task id>`, context
+and attachments only. Tickets never mention Exradius.
 
 **Run isolation (kubernetes.md §7, runtime-bundles.md).** Images: `exradius-backend` (api
 and worker; no Agent SDK, no Docker SDK; uid 1000), `exradius-operator`, `exradius-frontend`,

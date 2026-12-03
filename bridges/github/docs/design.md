@@ -199,8 +199,8 @@ is how they hand it back.
 - **Tracing.** On `pull_request` `opened` or `reopened`, a pull request whose head branch
   (in the same repository, not a fork) starts with a task id in `tasks` is recorded in
   `pull_requests`: the longest such id, at a boundary (`plane-1` owns `plane-1-fix`, not
-  `plane-10`). Branch names start with the task id by the operating rules (architecture
-  §13). A review on a pull request the bridge missed traces it then.
+  `plane-10`). Branch names start with the task id by the git delivery text of the
+  environment section (architecture §13). A review on a pull request the bridge missed traces it then.
 - **Trigger.** Only `pull_request_review` `submitted` with state `changes_requested`.
   Approvals and comment-only reviews do nothing; neither does a mention on the pull request
   once its run ended (`commented(..., follow_up=False)`, kit §6.5).
@@ -208,8 +208,8 @@ is how they hand it back.
   `owner/name#31`, key `name-pr-31`, task ids `plane-pr-31`, `-2`, ...), started with the
   kit's `requested` (kit §6.5). Its instructions are the pull request's title and body, then
   who requested changes, the branch, the task and issue it came from, the order to continue
-  on that branch (commit there, push it, open no other pull request; the operating rules
-  allow it), and the review's text with its comments on the code (`path` line N: text).
+  on that branch (commit there, push it, open no other pull request; the environment
+  section allows it), and the review's text with its comments on the code (`path` line N: text).
   `context.item.pull_request` has the branch, base, state, task and issue.
 - **Where it speaks.** Every comment of that run goes to the pull request: the start, the
   questions (to the reviewer who requested changes), the result. The issue hears nothing.

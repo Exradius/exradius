@@ -180,14 +180,19 @@ def test_system_prompt_is_rules_then_role():
     assert build_system_prompt(spec(agent_prompt="  ")) == OPERATING_RULES
     assert OPERATING_RULES.startswith("You are working unattended on a task")
     assert "request_information" in OPERATING_RULES and "submit_result" in OPERATING_RULES
-    # The run directory is thrown away: work must leave as a pushed branch or attached files.
-    assert "discarded afterwards" in OPERATING_RULES
-    assert "whose name starts with the task id" in OPERATING_RULES
-    assert "continue on an existing branch (a pull request under review)" in OPERATING_RULES
-    assert "attach a patch of your commits" in OPERATING_RULES
-    assert "Refer to files by their path inside the repository" in OPERATING_RULES
-    assert OPERATING_RULES.endswith("never by the directory you run in.")
+    assert "artifact_upload" in OPERATING_RULES and "artifact_ids" in OPERATING_RULES
+    assert OPERATING_RULES.endswith("If the\n  task cannot be done, say why in the result.")
     assert "exradius" not in OPERATING_RULES.lower()
+
+
+def test_rules_are_the_same_for_an_agent_with_no_repositories():
+    """The harness contract is identical for every agent: what holds for repositories and git
+    is in the environment section, and only when the agent has repositories."""
+    import re
+
+    words = re.findall(r"\b(git|repositor\w*|clones?|branch\w*|commit\w*|push\w*|patch\w*)\b",
+                       OPERATING_RULES, re.I)
+    assert words == []
 
 
 def test_rules_match_the_architecture_document():

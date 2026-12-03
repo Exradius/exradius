@@ -28,18 +28,38 @@ Agreed 2026-11-07 after the Bank of Anthos live tests. Four problems and the dec
 ## 1. The environment section
 
 A third part of the system prompt: Claude Code's preset, the operating rules, then
-`# Your environment`, then the agent's role (architecture §13 is extended, not changed).
-Exradius generates it from facts it holds; nothing in it is typed by the admin except the
-project notes. It never names Exradius.
+`# Your environment`, then the agent's role (architecture §13). Exradius generates it from
+facts it holds; nothing in it is typed by the admin except the project notes. It never names
+Exradius.
+
+The principle (architecture §13): a fixed harness contract that is the same for every agent,
+then this section composed from the resources the agent selected, then the role. A resource
+that is present contributes its paragraph; a resource that is absent contributes nothing.
+What holds only for some resource belongs here, next to it, and never in the operating
+rules. So the git delivery text (commit on a branch named after the task, push it, a patch
+when the push is refused) is the repositories' paragraph, and an agent without repositories
+reads none of it.
+
+With repositories and services:
 
 ```
 # Your environment
 
 You run unattended in a Linux container built from the image bank-of-anthos-dev:latest.
-Each folder in the working directory is a git clone of one repository:
+You start in the working directory. Each folder in it is a git clone of one
+repository, checked out on the branch listed for it, with origin set to the real remote:
 
 - bank-of-anthos: branch main, origin https://github.com/musabeytekin/bank-of-anthos.git, pushing allowed
 - platform-config: branch main, origin https://github.com/acme/platform-config.git, pushing NOT allowed
+
+Changes left uncommitted in these clones are lost. If your work changes a repository,
+commit it there on a new branch whose name starts with the task id shown in the task
+heading, and push that branch to origin; say in the result what you pushed and where.
+When the task says to continue on an existing branch (a pull request under review),
+fetch and check out that branch instead, commit on it and push it, so the pull request
+updates. If the push is refused, attach a patch of your commits (git format-patch) to the
+result and say so. Refer to files by their path inside the repository, never by the
+directory you run in.
 
 Not available: a Docker daemon, Kubernetes, sudo, installing packages. Outbound network access is limited to the repositories above and to: repo.maven.apache.org, pypi.org, files.pythonhosted.org.
 
@@ -55,10 +75,26 @@ Notes from the project's maintainers:
 <projects.notes, verbatim>
 ```
 
+Without repositories (an agent that works only through its connections, say), the
+repositories' paragraphs and every mention of pushing are gone:
+
+```
+# Your environment
+
+You run unattended in a Linux container built from the image exradius-project-default:latest.
+The working directory contains no repositories.
+
+Not available: a Docker daemon, Kubernetes, sudo, installing packages. Outbound network access is limited to: mcp.atlassian.com.
+
+The working directory is deleted when the task ends. Only what you attach to the result
+or write in the result survives.
+```
+
 Sources:
 
 - **Repositories**: `repositories` rows of the project (`name`, `branch`, `url` with any
-  credentials stripped, `push_allowed`).
+  credentials stripped, `push_allowed`), then the fixed git delivery paragraph
+  (`environment.GIT_DELIVERY`); both only when there is a repository.
 - **Not available**: fixed text. The agent discovers installed tools itself (`which`,
   `--version`); Exradius lists only what it cannot discover: there is no Docker daemon even
   if a client is present, no Kubernetes, no sudo, no package installation.
@@ -76,7 +112,8 @@ Sources:
   environment and shows as `<a secret you do not have>`. The `$NAME` hint line is added
   when any setting names a variable. (Added after BANK-204: the agent asked for the user
   and database because the section gave only the port.)
-- **The last paragraph** is fixed text.
+- **The last paragraph** is fixed text, in two forms: with repositories it names pushing as
+  a way out, without them it does not.
 - **Notes**: `projects.notes`, a text field; omitted when empty.
 
 The runner receives the section ready-made in the run spec (`environment_text`), so a
