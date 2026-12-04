@@ -6,7 +6,7 @@
 # Security "restricted"; /opt/exradius is that user's so that Tilt can sync source files
 # into a running container (the chart runs it with a read-only root otherwise).
 
-FROM python:3.14-slim-bookworm
+FROM python:3.15-slim-bookworm
 
 LABEL exradius.role="backend"
 
