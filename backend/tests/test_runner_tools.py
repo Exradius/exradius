@@ -195,15 +195,6 @@ def test_rules_are_the_same_for_an_agent_with_no_repositories():
     assert words == []
 
 
-def test_rules_match_the_architecture_document():
-    import re
-    from pathlib import Path
-
-    doc = (Path(__file__).parents[2] / "docs" / "architecture.md").read_text()
-    section = doc[doc.index("## 13. Operating rules"):]
-    assert re.search(r"```\n(.*?)\n```", section, re.S).group(1) == OPERATING_RULES
-
-
 def test_claude_code_options_append_the_system_prompt(tmp_path):
     from exradius.runtimes import RunSpec
     from exradius.runtimes.claude_code import ClaudeCodeRuntime

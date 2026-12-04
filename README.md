@@ -16,7 +16,7 @@
   <a href="#configuring-a-project">Configuring a project</a> ·
   <a href="#sending-tasks">Sending tasks</a> ·
   <a href="#deploying">Deploying</a> ·
-  <a href="#documentation">Documentation</a>
+  <a href="#development">Development</a>
 </p>
 
 <p align="center">
@@ -261,7 +261,8 @@ agents:
     role: You investigate questions about the codebase and report evidence. You never change code.
 ```
 
-The full format is in [docs/config-repo.md](docs/config-repo.md).
+The full format is in the setup skill's
+[schema reference](skill/skills/exradius-project/references/schema.md).
 
 ### The setup skill
 
@@ -320,8 +321,8 @@ Bridges connect trackers to Exradius:
 | [`bridges/desk`](bridges/desk) | Exradius Desk: a small task system. Tasks are assigned to people or to Exradius, which starts a run; the agent's questions and results are comments. |
 | [`bridges/kit`](bridges/kit) | The library the bridges build on, for writing a bridge for another tracker. |
 
-Bridges use only the public contracts in
-[docs/integration-api.md](docs/integration-api.md). They run as separate containers.
+Bridges use only the public contracts, the broker's messages and the integration API. They
+run as separate containers.
 
 ## Deploying
 
@@ -367,24 +368,6 @@ helm upgrade --install exradius charts/exradius -n exradius \
 A small installation costs roughly $9–16 a day, depending on the cloud. Run
 `terraform destroy` when you are done.
 
-## Documentation
-
-The design notes in [`docs/`](docs) describe how Exradius works and why:
-
-| Document | Covers |
-|---|---|
-| [architecture.md](docs/architecture.md) | the system, message contracts, run lifecycle and state machine |
-| [kubernetes.md](docs/kubernetes.md) | the Run resource, pods, the operator, the egress proxy, isolation, the chart |
-| [config-repo.md](docs/config-repo.md) | projects as config repositories and the `exradius.yaml` format |
-| [environment-and-services.md](docs/environment-and-services.md) | services and the environment section of the agent's prompt |
-| [run-environment.md](docs/run-environment.md) | what is enforced inside a run: hooks, credentials, memory, caches |
-| [agent-routing.md](docs/agent-routing.md) | how Exradius picks an agent when a task names none |
-| [integration-api.md](docs/integration-api.md) | the API bridges use: directory, config hooks, bridge status |
-| [agent-identity.md](docs/agent-identity.md) | agents' git identities, trailers and how pushes reach the host |
-| [runtime-bundles.md](docs/runtime-bundles.md) | the relocatable agent runtime mounted into run pods |
-| [setup-and-verify.md](docs/setup-and-verify.md) | Verify, its diagnoses, and the setup skill |
-| [providers.md](docs/providers.md) | model providers and credential tests |
-
 ## Development
 
 ```bash
@@ -409,7 +392,7 @@ charts/       the Helm chart
 deploy/       Dockerfiles, the kind setup, Terraform for the clouds
 bridges/      the bridge kit, the Jira and GitHub bridges, and Exradius Desk
 skill/        the setup skill (a Claude Code plugin)
-docs/         design notes
+docs/         the images of this README
 ```
 
 ## Status

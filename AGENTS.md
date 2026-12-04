@@ -7,7 +7,7 @@
 - `frontend/src/`: React/TypeScript admin panel; static assets in `frontend/public/`.
 - `bridges/`: shared bridge kit, GitHub/Jira integrations, and Desk; each Python package has `tests/`; Desk's frontend is `bridges/desk/web/`.
 - `charts/exradius/` and `deploy/`: Helm, Docker, kind, and Terraform configuration.
-- `skill/`: Claude Code plugin; `docs/`: design notes and media.
+- `skill/`: Claude Code plugin; `docs/`: the README's images.
 
 ## Build, Test, and Development Commands
 

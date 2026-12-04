@@ -11,7 +11,9 @@ hardened pod (clones, setup, the agent through the Claude Agent SDK); the worker
 status/question/result events back on a topic exchange. Managing tickets, chat or CI is the
 job of an integration layer outside this repo.
 
-The design lives in `docs/` and is the source of truth when code and prose disagree:
+The design notes are not in this repository: they are working notes, kept outside the
+product. Code comments, tests and this file cite them by file and section (`kubernetes.md §11`,
+`docs/config-repo.md §7`); `docs/` holds only the README's images. The notes are:
 `architecture.md` (system, message contracts, run lifecycle, state machine, §12 implementation
 notes, §13 operating rules), `kubernetes.md` (the Run resource, pods, operator, chart, local
 loop) and `kubernetes-plan.md` (the phases: 1 runs, 2 image builds, 3 services, memory,
@@ -20,8 +22,8 @@ model), `environment-and-services.md`,
 `runtime-bundles.md`, `providers.md`, `agent-identity.md`, `onboarding.md` (panel),
 `integration-api.md` (hook, directory, bridge files, bridge status), `agent-routing.md`,
 `connection-sidecars.md` (proposed, not built: a catalog connection that runs in its own
-container of the run's pod). These are
-internal design notes: Exradius ships no user documentation, and the panel shows state, not help.
+container of the run's pod). Exradius ships no user documentation, and the panel shows state,
+not help. The notes stay the source of truth for the design when code and prose disagree.
 The README's "Configuring a project and an agent" section predates the config-repo model
 (there are no `/api/agents`, `/api/projects/{id}/repositories` or `/api/secrets` routes any more).
 
