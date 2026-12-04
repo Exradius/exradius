@@ -304,19 +304,10 @@ unchanged:
 | `task.info_request` | when the agent asks a question |
 | `task.result` | at the end, with the summary, the structured output and signed links to the artifacts and the transcript |
 
-Answers go to `exradius.answers`. The contracts are in
-[docs/architecture.md](docs/architecture.md) §4.
+Answers go to `exradius.answers`.
 
-From a shell, with the backend's CLI:
-
-```bash
-cd backend
-secret() { kubectl --context kind-exradius -n exradius get secret exradius-rabbitmq-default-user -o jsonpath="{.data.$1}" | base64 -d; }
-export EXRADIUS_BROKER_URL="amqp://$(secret username):$(secret password)@localhost:5673/"
-uv run exradius publish-task --task-id PLANE-214 --project plane \
-  --instructions "Estimates created through the public API return 404. Fix it."
-uv run exradius events --task-id PLANE-214 --until-result
-```
+By hand, the panel's Tasks page sends a task and shows its events; on a local install
+`make -C deploy/kind e2e PROJECT=<slug>` sends one and waits for its result.
 
 ### Bridges
 

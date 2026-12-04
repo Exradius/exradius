@@ -106,10 +106,9 @@ kubectl --context kind-exradius -n exradius get secret exradius-admin -o jsonpat
 Panel http://localhost:3100, API http://localhost:8100 (`/docs`), RabbitMQ `localhost:5673`
 and its UI :15673, Desk http://localhost:3200 and its Keycloak :8180 (Tilt's port-forwards;
 they avoid a v0.1.0 compose install's ports).
-Publishing a task from a shell: `uv run exradius publish-task --project <slug> --agent <slug>
---task-id <id> --instructions ...` and `uv run exradius events --task-id <id> --until-result`
-(broker from `EXRADIUS_BROKER_URL`, credentials in the `exradius-rabbitmq-default-user`
-Secret). A task id that was already used, even by a failed task, is rejected as a duplicate.
+A task is sent by hand from the panel's Tasks page, or with `make -C deploy/kind e2e`; there
+is no command for it (the `exradius` CLI only migrates, rotates the key and generates one).
+A task id that was already used, even by a failed task, is rejected as a duplicate.
 
 Bridges and the setup skill (each its own Python project; `bridges/jira` depends on `bridges/kit` by path):
 
@@ -212,7 +211,8 @@ The schema is strict pydantic with `extra="forbid"` in `schemas/project_config.p
   (`pod_identity.py`; boto3's chain for S3); the filesystem and in-memory stores are for
   tests. `messaging/`: queue/exchange
   names and the publisher. `git.py`: git helpers shared by the api, worker and runner.
-- `cli.py`: the `exradius` CLI (publish-task, answer, events, generate-key, migrate).
+- `cli.py`: the `exradius` command the pods run (migrate, rotate-key, generate-key). It sends
+  no tasks, answers or cancels.
 
 **Operator `operator/`.** Go, controller-runtime. `api/v1alpha1` holds the `Run` and
 `Build` CRDs (`exradius.dev`); `internal/podspec` builds the PVC and the pod from a Run
