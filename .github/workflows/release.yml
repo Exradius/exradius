@@ -1,0 +1,89 @@
+# A tag v<version> on main releases that version: every image to ghcr.io/<owner>, the chart to
+# oci://ghcr.io/<owner>/charts, and a GitHub release with generated notes. The tag must match
+# the version in backend/pyproject.toml, frontend/package.json and the chart.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        name: The tag names every part's version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          status=0
+          check() {
+            if [ "$2" != "$version" ]; then echo "::error::$1 is $2, the tag is $TAG"; status=1; fi
+          }
+          check backend/pyproject.toml "$(sed -n 's/^version = "\(.*\)"/\1/p' backend/pyproject.toml | head -1)"
+          check frontend/package.json "$(jq -r .version frontend/package.json)"
+          check "Chart.yaml version" "$(sed -n 's/^version: //p' charts/exradius/Chart.yaml)"
+          check "Chart.yaml appVersion" "$(sed -n 's/^appVersion: "\(.*\)"/\1/p' charts/exradius/Chart.yaml)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          exit $status
+
+  images:
+    needs: verify
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/images.yml
+    with:
+      push: true
+      platforms: linux/amd64,linux/arm64
+
+  chart:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+      - env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          OWNER: ${{ github.repository_owner }}
+          ACTOR: ${{ github.actor }}
+          TOKEN: ${{ github.token }}
+        run: |
+          helm package charts/exradius --destination dist
+          echo "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
+          helm push "dist/exradius-$VERSION.tgz" "oci://ghcr.io/$OWNER/charts"
+
+  release:
+    needs: [images, chart]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

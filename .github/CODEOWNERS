@@ -1,0 +1,3 @@
+# Pull requests ask the maintainers for review. The ruleset on main decides whether an
+# approval is required (scripts/configure.sh in exradius/.github).
+* @exradius/maintainers

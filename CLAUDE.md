@@ -333,6 +333,12 @@ skills reach the scripts through thin wrappers in their own `scripts/`.
   `make_config_repo`, `commit_config`, `configured`); follow that pattern rather than mocking
   the git layer.
 - Commit messages are short imperative subjects without a scope prefix (see `git log`).
+- `.github/workflows/ci.yml` runs every check above on each pull request, plus a build of every
+  image (`images.yml`, whose list matches `deploy/Makefile` and the Tiltfile) and a check that
+  the CRD and deepcopy code are regenerated; its job `ci` is the check `main` requires. A tag
+  `v<version>` runs `release.yml`: images and the chart to `ghcr.io/exradius`, a GitHub
+  release. Actions are pinned to commit SHAs. Organization settings live in
+  `exradius/.github` (`scripts/configure.sh`).
 
 **Clouds (kubernetes.md §16, §28; phase 6).** `deploy/terraform/{aws,gcp,azure}` make the
 cluster (system pool, tainted run pool, Arm), registries (builds apart from the Exradius

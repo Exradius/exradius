@@ -1,0 +1,140 @@
+# Every pull request and every push to main. The ruleset on main requires the job "ci", which
+# passes only when every other job did: add a new job to its needs.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          working-directory: backend
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run pytest
+
+  operator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: operator/go.mod
+          cache-dependency-path: operator/go.sum
+      # The CRD in the chart and the deepcopy code are generated: a change to the API types
+      # commits them too (the Run and Build resources are the worker's contract).
+      - run: make -C operator generate manifests
+      - name: Generated code and CRD are committed
+        run: |
+          git add --intent-to-add -- operator charts/exradius/files/crds
+          git diff --exit-code -- operator charts/exradius/files/crds
+      - name: gofmt
+        run: test -z "$(gofmt -l operator | tee /dev/stderr)"
+      - run: make -C operator vet
+      - run: make -C operator test
+
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [egress, builder]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Standard library only: no go.sum, nothing to cache.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache: false
+      - name: gofmt
+        env:
+          MODULE: ${{ matrix.module }}
+        run: test -z "$(gofmt -l "$MODULE" | tee /dev/stderr)"
+      - run: make -C ${{ matrix.module }} vet
+      - run: make -C ${{ matrix.module }} test
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  chart:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+      - run: helm lint charts/exradius
+      # Every values file an install uses renders. The clouds' files are completed by
+      # Terraform's values-generated.yaml; the --set values stand in for it.
+      - name: helm template
+        run: |
+          chart=charts/exradius
+          helm template x "$chart" >/dev/null
+          helm template x "$chart" -f "$chart/values-local.yaml" >/dev/null
+          helm template x "$chart" -f "$chart/values-local.yaml" -f deploy/kind/values-vault.yaml >/dev/null
+          helm template x "$chart" -f "$chart/values-gke.yaml" >/dev/null
+          helm template x "$chart" -f "$chart/values-eks.yaml" --set broker.url=amqps://broker.example:5671 >/dev/null
+          helm template x "$chart" -f "$chart/values-aks.yaml" --set objectStore.azure.account=example >/dev/null
+
+  images:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/images.yml
+    with:
+      push: false
+      platforms: linux/amd64
+
+  ci:
+    if: always()
+    needs: [backend, operator, go, frontend, chart, images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1
