@@ -2,7 +2,7 @@
 #
 #   make -C deploy push REGISTRY=<registry> [TAG=0.2.0] [PLATFORM=linux/arm64]
 # builds every Exradius image for PLATFORM and pushes it to REGISTRY, as a cloud install's
-# values name it (images.registry; deploy/terraform's output `push_command` says which).
+# values name it (images.registry; exradius/terraform's output `push_command` says which).
 # Sign in to the registry first (aws ecr get-login-password | docker login, gcloud auth
 # configure-docker, az acr login). PLATFORM is the nodes' architecture: arm64 for the
 # Graviton, Axion and Cobalt node pools the Terraform modules make by default.

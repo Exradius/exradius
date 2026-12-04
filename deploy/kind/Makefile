@@ -22,6 +22,10 @@ ROOT := $(abspath ../..)
 CONTEXT := kind-exradius
 REGISTRY := localhost:5001
 TAG ?= 0.2.0
+# Exradius Desk and the GitHub bridge come from exradius/bridges, checked out next to this
+# repository; BRIDGES names another checkout. Without one, images and install leave them out.
+BRIDGES ?= $(abspath $(ROOT)/../bridges)
+HAS_BRIDGES := $(wildcard $(BRIDGES)/desk/Dockerfile)
 # The Python package version, which the runtime bundle checks (backend/pyproject.toml).
 VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' $(ROOT)/backend/pyproject.toml | head -1)
 
@@ -52,7 +56,7 @@ dev-vault:
 	CONTEXT=$(CONTEXT) ./dev-vault.sh
 
 # Keycloak in dev mode with the realm exradius (people ada, ben, cem) and the Secret
-# exradius-desk-oidc (deploy/kind/dev-desk.sh, bridges/desk/docs/design.md §14). Local only.
+# exradius-desk-oidc (deploy/kind/dev-desk.sh; desk/docs/design.md §14 in exradius/bridges). Local only.
 dev-desk:
 	CONTEXT=$(CONTEXT) ./dev-desk.sh
 
@@ -70,16 +74,16 @@ images:
 	docker build -f $(ROOT)/deploy/runtime-claude-code.Dockerfile --build-arg EXRADIUS_VERSION=$(VERSION) \
 	  -t $(REGISTRY)/exradius-runtime-claude-code:$(TAG) $(ROOT)
 	docker build -f $(ROOT)/deploy/project-default.Dockerfile -t $(REGISTRY)/exradius-project-default:$(TAG) $(ROOT)/deploy
-	docker build --build-context kit=$(ROOT)/bridges/kit -t $(REGISTRY)/exradius-desk:$(TAG) $(ROOT)/bridges/desk
-	docker build --build-context kit=$(ROOT)/bridges/kit -t $(REGISTRY)/exradius-github:$(TAG) $(ROOT)/bridges/github
-	for image in backend frontend operator egress builder runtime-claude-code project-default desk github; do \
+	$(if $(HAS_BRIDGES),docker build --build-context kit=$(BRIDGES)/kit -t $(REGISTRY)/exradius-desk:$(TAG) $(BRIDGES)/desk)
+	$(if $(HAS_BRIDGES),docker build --build-context kit=$(BRIDGES)/kit -t $(REGISTRY)/exradius-github:$(TAG) $(BRIDGES)/github)
+	for image in backend frontend operator egress builder runtime-claude-code project-default $(if $(HAS_BRIDGES),desk github); do \
 	  docker push -q $(REGISTRY)/exradius-$$image:$(TAG) || exit 1; \
 	done
 
 install:
 	helm upgrade --install exradius $(ROOT)/charts/exradius --kube-context $(CONTEXT) --namespace exradius \
 	  -f $(ROOT)/charts/exradius/values-local.yaml $(if $(VAULT),-f $(ROOT)/deploy/kind/values-vault.yaml) \
-	  --set images.tag=$(TAG)
+	  --set images.tag=$(TAG) $(if $(HAS_BRIDGES),,--set desk.enabled=false)
 
 uninstall:
 	helm uninstall exradius --kube-context $(CONTEXT) --namespace exradius

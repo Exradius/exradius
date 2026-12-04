@@ -64,13 +64,9 @@ Builder credential helper (Go, standard library only; `builder/`, in `deploy/bui
 make -C builder test         # docker-credential-exradius-gcr and -acr against fake metadata, Entra ID and ACR
 ```
 
-Clouds (Terraform; nothing here needs an account; `apply` costs money and is the user's):
+Images for a cloud install's own registry (the Terraform modules are in `exradius/terraform`):
 
 ```bash
-cd deploy/terraform/aws && terraform init -backend=false && terraform validate
-cd deploy/terraform/aws && terraform test     # plan and apply against mocked providers (also gcp, azure)
-cd deploy/terraform/aws && tflint --init && tflint
-deploy/terraform/bootstrap.sh aws             # after a real apply: kubeconfig, Traefik, Secrets
 make -C deploy push REGISTRY=<registry> PLATFORM=linux/arm64   # every image to a cloud registry
 ```
 
@@ -112,15 +108,9 @@ A task is sent by hand from the panel's Tasks page, or with `make -C deploy/kind
 is no command for it (the `exradius` CLI only migrates, rotates the key and generates one).
 A task id that was already used, even by a failed task, is rejected as a duplicate.
 
-Bridges and the setup skill (each its own Python project; `bridges/jira` depends on `bridges/kit` by path):
-
-```bash
-cd bridges/kit && uv run pytest              # the kit (tests/test_broker.py needs a real RabbitMQ URL)
-cd bridges/jira && uv run pytest             # the Jira bridge; bridges/github and bridges/desk likewise
-cd bridges/jira && docker build --build-context kit=../kit -t exradius-jira .   # bridges/desk likewise
-cd bridges/desk/web && npm install && npm run lint && npm test && npm run build   # Desk's frontend
-claude plugin validate . && claude plugin validate skill   # the marketplace (repo root) and the plugin
-```
+Desk under Tilt and `make -C deploy/kind` comes from a checkout of `exradius/bridges` next to
+this one (`../bridges`; `EXRADIUS_BRIDGES` for Tilt, `BRIDGES=` for make); without it the local
+install leaves Desk out.
 
 ## Architecture
 
@@ -288,33 +278,20 @@ Tasks, Settings. The panel talks to `/api` on the same origin; nginx (in the cha
 proxy (dev) forwards it. Forms offer known values and only ask for free text when the
 information exists nowhere else.
 
-**Bridges and the skill.** `bridges/` holds the integration layer that Exradius itself
-leaves outside its core: `kit/` (the bridge kit library: directory fetch, routing hand-off,
-task publishing, events, bridge status, over the integration API and the broker),
-`jira/` (Jira Cloud on the kit), `github/` (GitHub issues on the kit: issues assigned to a
-bot account, a repository webhook, requested changes on its pull requests, its own SQLite
-on a volume, the chart's optional `github` component) and `desk/` (Exradius Desk, the first-party
-task system: OIDC sign-in, projects from `bridges/desk.yaml` groups, tasks assigned to people
-or to Exradius, @mentions, its own Postgres and React frontend, the chart's optional `desk`
-component). Bridges stop a run with the public cancel on `exradius.cancels`
-(integration-api.md §10). They speak only the public contracts
-(`docs/integration-api.md`) and import nothing from `backend/`. Their design notes are in
-each one's `docs/`. `skill/` is a Claude Code plugin with four skills: `exradius-project`
-(setup), `exradius-update` (bring an existing config up to date with code that moved
-on; setup-and-verify.md §2.8), `exradius-agent` (add, change or remove an agent) and
-`exradius-info` (answer what a project or an agent runs with, read-only; §2.10); the repository
-root's `.claude-plugin/marketplace.json` publishes it, so it installs with
-`claude plugin marketplace add musabeytekin/exradius`. The setup skill's
-`scripts/exradius_check.py`
-holds a standard-library port of the config schema, the catalog and the agent phase's
-host list; no test compares them, so a change to
-`schemas/project_config.py`, `catalog.py` or `network.py` is followed by one there by hand
-(setup-and-verify.md §2.7). The update skill's `scripts/exradius_changes.py` lists what
-changed in a project's code since the commits in the config repository's
-`check/reviewed.json`; the info skill's
-`scripts/exradius_describe.py` prints a config with its defaults filled in.
-Both import the check script, and the other
-skills reach the scripts through thin wrappers in their own `scripts/`.
+**Other repositories.** The organization `exradius` keeps apart what only uses the core's
+public contracts or ships on its own schedule:
+- `exradius/bridges`: the integration layer: the bridge kit, Jira, GitHub issues and Exradius
+  Desk (the first-party task system). Bridges publish tasks, read events, cancel on
+  `exradius.cancels` and call the integration API (integration-api.md); they import nothing
+  from `backend/`. The chart's optional `desk` and `github` components run their images.
+- `exradius/skills`: the Claude Code plugin (`exradius-project`, `exradius-update`,
+  `exradius-agent`, `exradius-info`), installed with `claude plugin marketplace add
+  exradius/skills`. Its `scripts/exradius_check.py` holds a standard-library port of the
+  config schema, the catalog and the agent phase's host list; no test compares them, so a
+  change to `schemas/project_config.py`, `catalog.py` or `network.py` is followed by one there
+  by hand (setup-and-verify.md §2.7).
+- `exradius/terraform`: the AWS, Google Cloud and Azure modules and `bootstrap.sh` (below).
+- `exradius/.github`: the organization's policies, issue forms and settings script.
 
 ## Conventions worth knowing
 
@@ -340,7 +317,7 @@ skills reach the scripts through thin wrappers in their own `scripts/`.
   release. Actions are pinned to commit SHAs. Organization settings live in
   `exradius/.github` (`scripts/configure.sh`).
 
-**Clouds (kubernetes.md §16, §28; phase 6).** `deploy/terraform/{aws,gcp,azure}` make the
+**Clouds (kubernetes.md §16, §28; phase 6).** `exradius/terraform`'s `aws`, `gcp` and `azure` make the
 cluster (system pool, tainted run pool, Arm), registries (builds apart from the Exradius
 images), bucket, managed Postgres (Amazon MQ on AWS, the RabbitMQ operator elsewhere), the
 cloud identities of the api, the worker and build pods, a static ingress address and

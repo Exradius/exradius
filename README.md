@@ -130,7 +130,7 @@ You need:
 - a model credential: an Anthropic API key, or a Claude Code OAuth token.
 
 ```bash
-git clone https://github.com/musabeytekin/exradius.git && cd exradius
+git clone https://github.com/exradius/exradius.git && cd exradius
 make -C deploy/kind dev-up     # local registry, kind cluster, operators, Secrets
 tilt up                        # build the images, install the chart, live-reload the backend
 ```
@@ -152,7 +152,7 @@ git and Python 3.8 or later on your machine, and the `gh` CLI if it should creat
 repository. Install it once:
 
 ```bash
-claude plugin marketplace add musabeytekin/exradius
+claude plugin marketplace add exradius/skills
 claude plugin install exradius@exradius
 ```
 
@@ -262,21 +262,22 @@ agents:
 ```
 
 The full format is in the setup skill's
-[schema reference](skill/skills/exradius-project/references/schema.md).
+[schema reference](https://github.com/exradius/skills/blob/main/skills/exradius-project/references/schema.md).
 
 ### The setup skill
 
-The [setup skill](skill/) of the quick start writes this file from your code and keeps it
+The [setup skill](https://github.com/exradius/skills) of the quick start writes this file from your code and keeps it
 current. Run `/exradius:exradius-project` again in the same checkout when the code has
 changed (a new service, a tool version, a repository): it compares the config with the
 code, proposes the edits and checks them. Give it a failed Verify step or task with its
 log, and it finds whether the cause is the config, the store or the installation,
 reproduces it locally and fixes what is the config's.
 
-Its local check also runs without Claude:
+Its local check also runs without Claude, from a checkout of
+[exradius/skills](https://github.com/exradius/skills):
 
 ```bash
-skill/skills/exradius-project/scripts/check.sh --repo myapp=../myapp \
+skills/skills/exradius-project/scripts/check.sh --repo myapp=../myapp \
   --run 'cd myapp && npm test' ../exradius-myapp
 ```
 
@@ -312,14 +313,15 @@ By hand, the panel's Tasks page sends a task and shows its events; on a local in
 
 ### Bridges
 
-Bridges connect trackers to Exradius:
+Bridges connect trackers to Exradius. They live in
+[exradius/bridges](https://github.com/exradius/bridges):
 
 | Bridge | What it does |
 |---|---|
-| [`bridges/jira`](bridges/jira) | Assigning an issue to the bot account starts a task. Questions and results arrive as comments; mention the bot to answer. |
-| [`bridges/github`](bridges/github) | GitHub issues assigned to a bot account become tasks; questions and results are the bot's comments. |
-| [`bridges/desk`](bridges/desk) | Exradius Desk: a small task system. Tasks are assigned to people or to Exradius, which starts a run; the agent's questions and results are comments. |
-| [`bridges/kit`](bridges/kit) | The library the bridges build on, for writing a bridge for another tracker. |
+| [`jira`](https://github.com/exradius/bridges/tree/main/jira) | Assigning an issue to the bot account starts a task. Questions and results arrive as comments; mention the bot to answer. |
+| [`github`](https://github.com/exradius/bridges/tree/main/github) | GitHub issues assigned to a bot account become tasks; questions and results are the bot's comments. |
+| [`desk`](https://github.com/exradius/bridges/tree/main/desk) | Exradius Desk: a small task system. Tasks are assigned to people or to Exradius, which starts a run; the agent's questions and results are comments. |
+| [`kit`](https://github.com/exradius/bridges/tree/main/kit) | The library the bridges build on, for writing a bridge for another tracker. |
 
 Bridges use only the public contracts, the broker's messages and the integration API. They
 run as separate containers.
@@ -349,20 +351,24 @@ ingress, a corporate upstream proxy and CA bundle, gVisor, and the build profile
 
 ### In a cloud
 
-[`deploy/terraform`](deploy/terraform) has modules for AWS, GCP and Azure. Each creates:
+[exradius/terraform](https://github.com/exradius/terraform) has modules for AWS, GCP and
+Azure. Each creates:
 - a cluster with system and run node pools;
 - registries, a bucket and managed PostgreSQL;
 - cloud identities, so that no cloud key is stored in a Secret;
 - a static address for the panel;
 - a generated values file.
 
+With it checked out next to this repository, as `../terraform`:
+
 ```bash
-cd deploy/terraform/gcp
+cd ../terraform/gcp
 terraform init && terraform apply -var project=<id> -var 'allowed_cidrs=["<your address>/32"]'
-cd ../../.. && deploy/terraform/bootstrap.sh gcp     # kubeconfig, ingress controller, Secrets
-$(terraform -chdir=deploy/terraform/gcp output -raw push_command)   # push the images
+cd .. && ./bootstrap.sh gcp                          # kubeconfig, ingress controller, Secrets
+cd ../exradius
+$(terraform -chdir=../terraform/gcp output -raw push_command)   # push the images
 helm upgrade --install exradius charts/exradius -n exradius \
-  -f charts/exradius/values-gke.yaml -f deploy/terraform/gcp/values-generated.yaml
+  -f charts/exradius/values-gke.yaml -f ../terraform/gcp/values-generated.yaml
 ```
 
 A small installation costs roughly $9–16 a day, depending on the cloud. Run
@@ -375,8 +381,12 @@ cd backend && uv sync && uv run pytest      # Python: api, worker, runner
 make -C operator test                       # Go: the operator, with envtest
 make -C egress test                         # Go: the egress proxy
 cd frontend && npm install && npm run dev   # the panel at http://localhost:5173
-cd bridges/jira && uv run pytest            # likewise bridges/kit and bridges/github
 ```
+
+The local install takes Exradius Desk from a checkout of
+[exradius/bridges](https://github.com/exradius/bridges) next to this one (`../bridges`,
+or `EXRADIUS_BRIDGES` for Tilt and `BRIDGES=` for `make -C deploy/kind`); without it, Desk is
+left out.
 
 Under `tilt up`, a change to a Python file is synced into the api and restarts it in place.
 `make -C deploy/kind e2e PROJECT=<slug>` sends one task to the local install and waits for
@@ -389,9 +399,7 @@ egress/       the egress proxy (Go, standard library)
 builder/      credential helpers for in-cluster image builds
 frontend/     the admin panel (React, TypeScript, Vite, Tailwind)
 charts/       the Helm chart
-deploy/       Dockerfiles, the kind setup, Terraform for the clouds
-bridges/      the bridge kit, the Jira and GitHub bridges, and Exradius Desk
-skill/        the setup skill (a Claude Code plugin)
+deploy/       Dockerfiles and the kind setup
 docs/         the images of this README
 ```
 

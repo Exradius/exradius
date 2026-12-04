@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Exradius Desk's dev identity provider in the local kind cluster
-# (bridges/desk/docs/design.md §14). Idempotent.
+# (desk/docs/design.md §14 in exradius/bridges). Idempotent.
 #
 # - Keycloak in dev mode in the namespace keycloak (deploy/kind/keycloak.yaml) with the realm
 #   exradius: the client exradius-desk, the groups team-a and team-b, and the people ada, ben

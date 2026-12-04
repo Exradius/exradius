@@ -1,9 +1,9 @@
 # Google Kubernetes Engine (docs/kubernetes.md §16, §28). What every GKE install has in
 # common; the project's own values (registry, bucket, database, address) are in the file
-# deploy/terraform/gcp writes, given after this one:
+# the gcp module of exradius/terraform writes, given after this one:
 #
 #   helm upgrade --install exradius charts/exradius --namespace exradius \
-#     -f charts/exradius/values-gke.yaml -f deploy/terraform/gcp/values-generated.yaml
+#     -f charts/exradius/values-gke.yaml -f ../terraform/gcp/values-generated.yaml
 #
 # Cloud SQL for PostgreSQL and Cloud Storage replace the in-cluster Postgres and SeaweedFS;
 # RabbitMQ stays in the cluster (no managed RabbitMQ on Google Cloud), run by the RabbitMQ
@@ -12,7 +12,7 @@
 # annotation and no key.
 
 postgres:
-  # deploy/terraform/bootstrap.sh makes this Secret from Terraform's outputs (Cloud SQL's
+  # bootstrap.sh of exradius/terraform makes this Secret from Terraform's outputs (Cloud SQL's
   # private address, ?ssl=require).
   existingSecret: exradius-postgres
   inCluster: {cloudnativepg: false}
@@ -28,7 +28,7 @@ objectStore:
 
 # Stack pods and runs on their own node pools: the run pool is tainted. GKE also taints Arm
 # nodes (kubernetes.io/arch=arm64:NoSchedule), which every pod tolerates here; without
-# arm64 (deploy/terraform/gcp) the taint is not there and the toleration does nothing.
+# arm64 (the gcp module of exradius/terraform) the taint is not there and the toleration does nothing.
 stack:
   nodeSelector: {exradius.dev/pool: system}
   tolerations: [{key: kubernetes.io/arch, operator: Equal, value: arm64, effect: NoSchedule}]
@@ -66,6 +66,6 @@ nodeSetup:
 
 ingress:
   enabled: true
-  # Traefik, installed by deploy/terraform/bootstrap.sh behind a passthrough Network Load
+  # Traefik, installed by bootstrap.sh of exradius/terraform behind a passthrough Network Load
   # Balancer on the static address Terraform reserved.
   className: traefik

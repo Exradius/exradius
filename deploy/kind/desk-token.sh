@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # An integration token for the bridge desk, created through the local API as the admin and
-# stored in the Secret exradius-desk, then Desk restarted (bridges/desk/docs/design.md §14).
+# stored in the Secret exradius-desk, then Desk restarted (desk/docs/design.md §14 in exradius/bridges).
 # Needs Tilt's port-forward of the api on localhost:8100. Run it again to replace the token.
 set -euo pipefail
 

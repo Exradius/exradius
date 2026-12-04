@@ -1,5 +1,5 @@
 # Keycloak for the local kind cluster ONLY: Exradius Desk's dev identity provider (make -C
-# deploy/kind dev-desk, bridges/desk/docs/design.md §14). Dev mode: an in-pod H2 database,
+# deploy/kind dev-desk, desk/docs/design.md §14 in exradius/bridges). Dev mode: an in-pod H2 database,
 # plain HTTP, the admin admin/admin, and fixed passwords. Never use this outside a local
 # cluster. Browsers reach it at http://localhost:8180 (Tilt's port-forward), Desk at
 # http://keycloak.keycloak.svc.cluster.local:8080; tokens always name the issuer

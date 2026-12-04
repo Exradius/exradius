@@ -9,6 +9,9 @@
 # UI http://localhost:15673: ports beside the v0.1.0 compose stack's. Exradius Desk
 # http://localhost:3200 with its dev identity provider (make -C deploy/kind dev-desk) at
 # http://localhost:8180; Desk starts once `make -C deploy/kind desk-token` has run.
+#
+# Desk comes from exradius/bridges, checked out next to this repository (../bridges;
+# EXRADIUS_BRIDGES names another checkout). Without one, the install leaves Desk out.
 
 CONTEXT = 'kind-exradius'
 allow_k8s_contexts(CONTEXT)
@@ -16,6 +19,11 @@ if k8s_context() != CONTEXT:
     fail('kubectl context is %r, not %r: run `make -C deploy/kind dev-up`' % (k8s_context(), CONTEXT))
 
 update_settings(k8s_upsert_timeout_secs=120)
+
+BRIDGES = os.getenv('EXRADIUS_BRIDGES', '../bridges')
+DESK = os.path.exists(BRIDGES + '/desk/Dockerfile')
+if not DESK:
+    print('No exradius/bridges checkout at %s: installing without Exradius Desk' % BRIDGES)
 # Tilt's own pruning removes every Docker build cache older than six hours, other
 # projects' too.
 docker_prune_settings(disable=True)
@@ -81,17 +89,18 @@ docker_build(
     ignore=PYTHON_IGNORE,
     match_in_env_vars=True,
 )
-# Exradius Desk (bridges/desk): the kit comes in as a named build context, which
-# docker_build cannot pass.
-custom_build(
-    'exradius-desk',
-    'docker build --build-context kit=bridges/kit -t $EXPECTED_REF bridges/desk',
-    deps=['bridges/desk/pyproject.toml', 'bridges/desk/uv.lock', 'bridges/desk/Dockerfile',
-          'bridges/desk/exradius_desk', 'bridges/desk/web/src', 'bridges/desk/web/index.html',
-          'bridges/desk/web/package.json', 'bridges/desk/web/package-lock.json',
-          'bridges/kit/pyproject.toml', 'bridges/kit/exradius_bridge_kit'],
-    ignore=PYTHON_IGNORE + ['bridges/desk/exradius_desk/static'],
-)
+# Exradius Desk (desk/ in exradius/bridges): the kit comes in as a named build context,
+# which docker_build cannot pass.
+if DESK:
+    custom_build(
+        'exradius-desk',
+        'docker build --build-context kit=%s/kit -t $EXPECTED_REF %s/desk' % (BRIDGES, BRIDGES),
+        deps=[BRIDGES + '/' + path for path in [
+            'desk/pyproject.toml', 'desk/uv.lock', 'desk/Dockerfile', 'desk/exradius_desk',
+            'desk/web/src', 'desk/web/index.html', 'desk/web/package.json',
+            'desk/web/package-lock.json', 'kit/pyproject.toml', 'kit/exradius_bridge_kit']],
+        ignore=PYTHON_IGNORE + [BRIDGES + '/desk/exradius_desk/static'],
+    )
 docker_build(
     'exradius-project-default', 'deploy',
     dockerfile='deploy/project-default.Dockerfile',
@@ -116,7 +125,7 @@ k8s_yaml(helm(
     namespace='exradius',
     values=chart_values,
     # Bare image names, which Tilt replaces with the images it pushed.
-    set=['images.registry=', 'dev.restartWrapper=true'],
+    set=['images.registry=', 'dev.restartWrapper=true'] + ([] if DESK else ['desk.enabled=false']),
 ))
 
 k8s_kind('Cluster', api_version='postgresql.cnpg.io/v1', pod_readiness='wait')
@@ -160,8 +169,7 @@ k8s_resource(
         'exradius-build:networkpolicy:exradius-builds',
         'exradius-api:networkpolicy',
         'exradius-egress:networkpolicy',
-        'exradius-desk:serviceaccount',
-    ],
+    ] + (['exradius-desk:serviceaccount'] if DESK else []),
     labels=['stack'],
 )
 k8s_resource('exradius-postgres', resource_deps=['setup'], labels=['stack'])
@@ -178,14 +186,15 @@ k8s_resource('exradius-egress', resource_deps=['setup'], labels=['exradius'])
 k8s_resource('exradius-frontend', resource_deps=['exradius-api'], labels=['exradius'],
              port_forwards=['3100:8080'])
 
-# Exradius Desk (bridges/desk/docs/design.md §14): its database, the service, and Keycloak's
-# port-forward once make -C deploy/kind dev-desk has installed it.
-k8s_resource('exradius-desk-postgres', resource_deps=['setup'], labels=['desk'])
-k8s_resource('exradius-desk', resource_deps=['exradius-desk-postgres', 'exradius-rabbitmq', 'exradius-api'],
-             labels=['desk'], port_forwards=['3200:8080'])
-local_resource(
-    'keycloak',
-    serve_cmd=('until kubectl --context %s -n keycloak get svc keycloak >/dev/null 2>&1; do sleep 5; done; ' +
-               'exec kubectl --context %s -n keycloak port-forward svc/keycloak 8180:8080') % (CONTEXT, CONTEXT),
-    labels=['desk'],
-)
+# Exradius Desk (desk/docs/design.md §14 in exradius/bridges): its database, the service, and
+# Keycloak's port-forward once make -C deploy/kind dev-desk has installed it.
+if DESK:
+    k8s_resource('exradius-desk-postgres', resource_deps=['setup'], labels=['desk'])
+    k8s_resource('exradius-desk', resource_deps=['exradius-desk-postgres', 'exradius-rabbitmq', 'exradius-api'],
+                 labels=['desk'], port_forwards=['3200:8080'])
+    local_resource(
+        'keycloak',
+        serve_cmd=('until kubectl --context %s -n keycloak get svc keycloak >/dev/null 2>&1; do sleep 5; done; ' +
+                   'exec kubectl --context %s -n keycloak port-forward svc/keycloak 8180:8080') % (CONTEXT, CONTEXT),
+        labels=['desk'],
+    )

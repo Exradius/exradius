@@ -1,4 +1,4 @@
-{{- /* Exradius Desk (bridges/desk/docs/design.md §13): one replica (its live stream is in
+{{- /* Exradius Desk (desk/docs/design.md §13 in exradius/bridges): one replica (its live stream is in
 memory), its own database, Secrets by reference only. It reaches the api's port 8000 for the
 integration API and result files (networkpolicies.yaml). */ -}}
 {{- if .Values.desk.enabled }}

@@ -1,16 +1,16 @@
 # Amazon EKS (docs/kubernetes.md §16, §28). What every EKS install has in common; the
 # account's own values (registry, bucket, database, broker, address) are in the file
-# deploy/terraform/aws writes, given after this one:
+# the aws module of exradius/terraform writes, given after this one:
 #
 #   helm upgrade --install exradius charts/exradius --namespace exradius \
-#     -f charts/exradius/values-eks.yaml -f deploy/terraform/aws/values-generated.yaml
+#     -f charts/exradius/values-eks.yaml -f ../terraform/aws/values-generated.yaml
 #
 # Managed services replace the in-cluster stack: RDS for PostgreSQL, Amazon MQ for
 # RabbitMQ, S3. The api, the worker and build pods sign in as their ServiceAccounts through
 # EKS Pod Identity (associations made by Terraform), so no AWS key is in a Secret.
 
 postgres:
-  # deploy/terraform/bootstrap.sh makes this Secret from Terraform's outputs: uri is
+  # bootstrap.sh of exradius/terraform makes this Secret from Terraform's outputs: uri is
   # postgresql://exradius:...@<rds>:5432/exradius?ssl=require.
   existingSecret: exradius-postgres
   inCluster: {cloudnativepg: false}
@@ -69,5 +69,5 @@ nodeSetup:
 
 ingress:
   enabled: true
-  # Traefik, installed by deploy/terraform/bootstrap.sh behind a Network Load Balancer.
+  # Traefik, installed by bootstrap.sh of exradius/terraform behind a Network Load Balancer.
   className: traefik

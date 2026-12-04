@@ -207,7 +207,7 @@ def _error(service: str, request: str, response: httpx.Response) -> ObjectStoreE
 
 class GCSObjectStore:
     """Google Cloud Storage through its JSON API, as the pod's Google service account (GKE
-    Workload Identity). The bucket is made by the installer (deploy/terraform/gcp): the
+    Workload Identity). The bucket is made by the installer (the gcp module of exradius/terraform): the
     identity has object rights on it only, so ``ensure_bucket`` checks and never creates."""
 
     def __init__(self, bucket: str, *, endpoint: str | None = None, tokens: AccessTokens | None = None,

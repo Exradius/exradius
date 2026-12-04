@@ -20,9 +20,9 @@ images:
   # Build pods' image: rootless BuildKit with the clouds' credential helpers
   # (deploy/builder.Dockerfile); builds.builderImage overrides it.
   builder: exradius-builder
-  # Exradius Desk (desk below), built from bridges/desk/Dockerfile.
+  # Exradius Desk (desk below), built from desk/Dockerfile in exradius/bridges.
   desk: exradius-desk
-  # The GitHub issues bridge (github below), built from bridges/github/Dockerfile.
+  # The GitHub issues bridge (github below), built from github/Dockerfile in exradius/bridges.
   github: exradius-github
 
 runtime:
@@ -87,7 +87,7 @@ postgres:
 objectStore:
   # s3 (SeaweedFS in the cluster, S3, any S3 API), gcs or azure (docs/kubernetes.md §14).
   kind: s3
-  # The bucket, or Azure's container. In clouds the installer creates it (deploy/terraform).
+  # The bucket, or Azure's container. In clouds the installer creates it (exradius/terraform).
   bucket: exradius
   # S3's region.
   region: us-east-1
@@ -155,7 +155,7 @@ vault:
 # azure.workload.identity/client-id with the pod label azure.workload.identity/use: "true".
 # EKS Pod Identity and GKE's direct principal bindings need neither: they name the
 # ServiceAccount (exradius/exradius-api, exradius/exradius-worker,
-# exradius-builds/exradius-build). deploy/terraform writes these values.
+# exradius-builds/exradius-build). exradius/terraform writes these values.
 identity:
   # The api and the worker: the object store; the worker also reads the builds registry.
   app:
@@ -356,7 +356,7 @@ nodeSetup:
   # Every node, the tainted run pool's too.
   tolerations: [{operator: Exists}]
 
-# Exradius Desk (bridges/desk/docs/design.md): Exradius's own task system and bridge. People
+# Exradius Desk (desk/docs/design.md in exradius/bridges): Exradius's own task system and bridge. People
 # sign in with OpenID Connect, keep tasks in projects whose config repositories have
 # bridges/desk.yaml, and assign them to people or to Exradius. One replica, its own database.
 desk:
@@ -414,10 +414,10 @@ desk:
     annotations: {}
     tls: []
 
-# The GitHub issues bridge (bridges/github): people assign an issue to a bot account, Exradius
+# The GitHub issues bridge (github/ in exradius/bridges): people assign an issue to a bot account, Exradius
 # picks the agent, the agent's questions come back as the bot's comments, and a comment that
 # mentions the bot answers them. It needs the bot account and a repository or organization
-# webhook whose URL is <the Ingress's public address>/webhooks/github (bridges/github/README.md).
+# webhook whose URL is <the Ingress's public address>/webhooks/github (github/README.md in exradius/bridges).
 github:
   enabled: false
   # https://<host>/api/v3 for GitHub Enterprise Server.

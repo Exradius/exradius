@@ -1,9 +1,9 @@
 # Azure Kubernetes Service (docs/kubernetes.md §16, §28). What every AKS install has in
 # common; the subscription's own values (registries, storage account, database, identities,
-# address) are in the file deploy/terraform/azure writes, given after this one:
+# address) are in the file the azure module of exradius/terraform writes, given after this one:
 #
 #   helm upgrade --install exradius charts/exradius --namespace exradius \
-#     -f charts/exradius/values-aks.yaml -f deploy/terraform/azure/values-generated.yaml
+#     -f charts/exradius/values-aks.yaml -f ../terraform/azure/values-generated.yaml
 #
 # Azure Database for PostgreSQL and Blob Storage replace the in-cluster Postgres and
 # SeaweedFS; RabbitMQ stays in the cluster (no managed RabbitMQ on Azure). The api, the
@@ -12,7 +12,7 @@
 # annotations below, and the webhook's pod label.
 
 postgres:
-  # deploy/terraform/bootstrap.sh makes this Secret from Terraform's outputs (?ssl=require).
+  # bootstrap.sh of exradius/terraform makes this Secret from Terraform's outputs (?ssl=require).
   existingSecret: exradius-postgres
   inCluster: {cloudnativepg: false}
 
@@ -64,6 +64,6 @@ nodeSetup:
 
 ingress:
   enabled: true
-  # Traefik, installed by deploy/terraform/bootstrap.sh behind an Azure Standard Load
+  # Traefik, installed by bootstrap.sh of exradius/terraform behind an Azure Standard Load
   # Balancer on the static address Terraform reserved.
   className: traefik

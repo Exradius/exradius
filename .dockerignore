@@ -12,6 +12,3 @@ deploy/build
 deploy/.data
 deploy/.env
 .env
-bridges
-skill
-.claude-plugin
