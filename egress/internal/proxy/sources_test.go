@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/musabeytekin/exradius/egress/internal/kube"
+	"github.com/exradius/exradius/egress/internal/kube"
 )
 
 func pod(t *testing.T, raw string) *kube.Pod {

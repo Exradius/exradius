@@ -1,3 +1,3 @@
-module github.com/musabeytekin/exradius/builder
+module github.com/exradius/exradius/builder
 
 go 1.27.3

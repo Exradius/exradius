@@ -19,9 +19,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
-	v1 "github.com/musabeytekin/exradius/operator/api/v1alpha1"
-	"github.com/musabeytekin/exradius/operator/internal/podspec"
-	"github.com/musabeytekin/exradius/operator/internal/status"
+	v1 "github.com/exradius/exradius/operator/api/v1alpha1"
+	"github.com/exradius/exradius/operator/internal/podspec"
+	"github.com/exradius/exradius/operator/internal/status"
 )
 
 // BuildLogEvery is how often the log of a running build is copied onto its status.

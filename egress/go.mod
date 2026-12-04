@@ -1,3 +1,3 @@
-module github.com/musabeytekin/exradius/egress
+module github.com/exradius/exradius/egress
 
 go 1.27.3

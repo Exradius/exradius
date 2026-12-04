@@ -24,8 +24,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/musabeytekin/exradius/egress/internal/kube"
-	"github.com/musabeytekin/exradius/egress/internal/proxy"
+	"github.com/exradius/exradius/egress/internal/kube"
+	"github.com/exradius/exradius/egress/internal/proxy"
 )
 
 func main() {

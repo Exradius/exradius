@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/musabeytekin/exradius/egress/internal/kube"
+	"github.com/exradius/exradius/egress/internal/kube"
 )
 
 func mustAddr(s string) netip.Addr { return netip.MustParseAddr(s) }

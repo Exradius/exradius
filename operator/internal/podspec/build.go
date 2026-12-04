@@ -7,7 +7,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
-	v1 "github.com/musabeytekin/exradius/operator/api/v1alpha1"
+	v1 "github.com/exradius/exradius/operator/api/v1alpha1"
 )
 
 // Build pods (docs/kubernetes.md §12): one single-use rootless BuildKit pod per Build. An

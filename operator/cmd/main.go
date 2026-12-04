@@ -23,9 +23,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
-	v1 "github.com/musabeytekin/exradius/operator/api/v1alpha1"
-	"github.com/musabeytekin/exradius/operator/internal/controller"
-	"github.com/musabeytekin/exradius/operator/internal/podspec"
+	v1 "github.com/exradius/exradius/operator/api/v1alpha1"
+	"github.com/exradius/exradius/operator/internal/controller"
+	"github.com/exradius/exradius/operator/internal/podspec"
 )
 
 func main() {

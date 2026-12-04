@@ -1,4 +1,4 @@
-module github.com/musabeytekin/exradius/operator
+module github.com/exradius/exradius/operator
 
 go 1.27.3
 

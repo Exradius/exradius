@@ -21,9 +21,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	v1 "github.com/musabeytekin/exradius/operator/api/v1alpha1"
-	"github.com/musabeytekin/exradius/operator/internal/podspec"
-	"github.com/musabeytekin/exradius/operator/internal/status"
+	v1 "github.com/exradius/exradius/operator/api/v1alpha1"
+	"github.com/exradius/exradius/operator/internal/podspec"
+	"github.com/exradius/exradius/operator/internal/status"
 )
 
 // GracePeriod is how long a cancelled run's containers get after SIGTERM (§8.4).

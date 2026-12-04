@@ -25,8 +25,8 @@ import (
 
 	"go.uber.org/zap/zapcore"
 
-	v1 "github.com/musabeytekin/exradius/operator/api/v1alpha1"
-	"github.com/musabeytekin/exradius/operator/internal/podspec"
+	v1 "github.com/exradius/exradius/operator/api/v1alpha1"
+	"github.com/exradius/exradius/operator/internal/podspec"
 )
 
 // envtest runs a real kube-apiserver and etcd, and no kubelet, scheduler or garbage

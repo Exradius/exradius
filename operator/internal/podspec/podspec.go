@@ -8,7 +8,7 @@
 // Java's own HTTP, and the runner's route to the proxy into each, and NetworkPolicy (the
 // chart) refuses everything else.
 //
-// The setup skill's local check (scripts/check.sh in github.com/musabeytekin/exradius-skill,
+// The setup skill's local check (skills/exradius-project/scripts/check.sh in github.com/exradius/skills,
 // docs/setup-and-verify.md §2.4) mirrors this pod with the Docker CLI: the shared network
 // namespace, the services' security and readiness, the run user's conditions, the proxy
 // variables. Changing one means changing the other.
@@ -27,7 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 
-	v1 "github.com/musabeytekin/exradius/operator/api/v1alpha1"
+	v1 "github.com/exradius/exradius/operator/api/v1alpha1"
 )
 
 // Paths inside run containers.

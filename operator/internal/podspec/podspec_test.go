@@ -13,7 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/yaml"
 
-	v1 "github.com/musabeytekin/exradius/operator/api/v1alpha1"
+	v1 "github.com/exradius/exradius/operator/api/v1alpha1"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")

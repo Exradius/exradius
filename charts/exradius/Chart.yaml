@@ -4,6 +4,6 @@ description: Exradius, a self-hosted execution harness for AI agents, on Kuberne
 type: application
 version: 0.2.0
 appVersion: "0.2.0"
-home: https://github.com/musabeytekin/exradius
+home: https://github.com/exradius/exradius
 sources:
-  - https://github.com/musabeytekin/exradius
+  - https://github.com/exradius/exradius

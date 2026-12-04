@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/musabeytekin/exradius/egress/internal/kube"
+	"github.com/exradius/exradius/egress/internal/kube"
 )
 
 // Phase is what a pod is doing, which decides what it may reach.

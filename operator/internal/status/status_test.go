@@ -8,8 +8,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	v1 "github.com/musabeytekin/exradius/operator/api/v1alpha1"
-	"github.com/musabeytekin/exradius/operator/internal/podspec"
+	v1 "github.com/exradius/exradius/operator/api/v1alpha1"
+	"github.com/exradius/exradius/operator/internal/podspec"
 )
 
 var now = time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
