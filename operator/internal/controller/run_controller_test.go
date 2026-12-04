@@ -442,7 +442,7 @@ func TestSandboxThatCannotStartFailsTheRun(t *testing.T) {
 	must(t, k8s.Create(testCtx, newRun(ns, "s1")))
 	pod := waitPod(t, ns, "run-s1-0")
 	must(t, k8s.Create(testCtx, &corev1.Event{
-		ObjectMeta: metav1.ObjectMeta{Name: "run-s1-0.sandbox", Namespace: ns},
+		ObjectMeta:     metav1.ObjectMeta{Name: "run-s1-0.sandbox", Namespace: ns},
 		InvolvedObject: corev1.ObjectReference{Kind: "Pod", Namespace: ns, Name: pod.Name, UID: pod.UID},
 		Reason:         "FailedCreatePodSandBox", Type: corev1.EventTypeWarning, Count: 7,
 		Message: "(combined from similar events): Failed to create pod sandbox: rpc error: code = Unknown desc = " +
