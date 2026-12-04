@@ -24,7 +24,7 @@ from exradius.config_repo import (
     read_snapshot,
     tree_hash,
 )
-from exradius.project_state import Health
+from exradius.project_state import Health, cached
 from exradius.resolve import (
     MissingSecret,
     StoreValues,
@@ -277,6 +277,27 @@ def test_repository_rules():
         "repositories[0].credential: written in the file; use ${secret:NAME}"
     ]
     assert "repositories[0].name: must match ^[A-Za-z0-9][A-Za-z0-9._-]*$" in errors(compose_config(MINIMAL, "repositories:\n  - {name: ../x, url: u}\n"))
+
+
+def test_a_snapshot_cached_by_an_earlier_version_counts_as_not_read():
+    """An upgrade can remove a key (``push``) that the stored snapshot of the last read still
+    holds. Loading that back into the strict schema fails, which must not break the panel,
+    the directory or routing: the snapshot is stale, and the next read replaces it."""
+    from types import SimpleNamespace
+
+    from exradius.models import utcnow
+
+    parsed = parse_config(compose_config(MINIMAL, "repositories:\n  - {name: app, url: https://example.com/app.git}\n"))
+    assert parsed.config is not None
+    snapshot = ProjectConfigSnapshot(commit="c" * 40, read_at=utcnow(), config=parsed.config)
+    stored = snapshot.to_json()
+    loaded = cached(SimpleNamespace(snapshot=stored))
+    assert loaded is not None and loaded.commit == "c" * 40 and loaded.config == parsed.config
+
+    stored["config"]["repositories"][0]["push"] = True  # as a version with ``push`` stored it
+    assert cached(SimpleNamespace(snapshot=stored)) is None
+    assert cached(SimpleNamespace(snapshot={"commit": None})) is None  # no ``read_at``: not a snapshot
+    assert cached(SimpleNamespace(snapshot=None)) is None
 
 
 def test_service_rules():

@@ -62,7 +62,15 @@ def remember(project: Project, snapshot: ProjectConfigSnapshot) -> None:
 
 
 def cached(project: Project) -> ProjectConfigSnapshot | None:
-    return ProjectConfigSnapshot.from_json(project.snapshot) if project.snapshot else None
+    """The snapshot of the latest read, or ``None``. A snapshot stored by an earlier version
+    can hold a config this version's schema no longer accepts (a removed key): that is a
+    cache of nothing, so it counts as not read yet and the next read replaces it."""
+    if not project.snapshot:
+        return None
+    try:
+        return ProjectConfigSnapshot.from_json(project.snapshot)
+    except (ValueError, KeyError, TypeError):  # pydantic's ValidationError is a ValueError
+        return None
 
 
 async def find_store(session: AsyncSession, name: str | None) -> SecretStore | None:
