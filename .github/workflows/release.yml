@@ -74,7 +74,7 @@ jobs:
         run: |
           helm package charts/exradius --destination dist
           echo "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
-          helm push "dist/exradius-$VERSION.tgz" "oci://ghcr.io/$OWNER/charts"
+          helm push "dist/exradius-$VERSION.tgz" "oci://ghcr.io/${OWNER,,}/charts"
 
   release:
     needs: [images, chart]
