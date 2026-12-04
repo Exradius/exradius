@@ -307,13 +307,13 @@ root's `.claude-plugin/marketplace.json` publishes it, so it installs with
 `claude plugin marketplace add musabeytekin/exradius`. The setup skill's
 `scripts/exradius_check.py`
 holds a standard-library port of the config schema, the catalog and the agent phase's
-host list; `backend/tests/test_skill_check.py` fails when they drift, so a change to
-`schemas/project_config.py`, `catalog.py` or `network.py` is followed by one there
+host list; no test compares them, so a change to
+`schemas/project_config.py`, `catalog.py` or `network.py` is followed by one there by hand
 (setup-and-verify.md §2.7). The update skill's `scripts/exradius_changes.py` lists what
 changed in a project's code since the commits in the config repository's
-`check/reviewed.json` (`backend/tests/test_skill_changes.py`); the info skill's
-`scripts/exradius_describe.py` prints a config with its defaults filled in
-(`backend/tests/test_skill_describe.py`). Both import the check script, and the other
+`check/reviewed.json`; the info skill's
+`scripts/exradius_describe.py` prints a config with its defaults filled in.
+Both import the check script, and the other
 skills reach the scripts through thin wrappers in their own `scripts/`.
 
 ## Conventions worth knowing

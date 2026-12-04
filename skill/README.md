@@ -484,8 +484,6 @@ not only one that passes Verify:
   (the project's volume).
 - Gone: `--classic` and the rules for v0.1.0's classic builder (heredocs and cache mounts
   work in Exradius's builds); the assumption that the cluster is `amd64`.
-- `backend/tests/test_skill_check.py` in the Exradius repository holds the check's
-  validator to the backend's schema, so a new key cannot be missed again.
 
 ### 0.3.0
 
