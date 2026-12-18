@@ -9,7 +9,7 @@ RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.29-alpine
+FROM nginxinc/nginx-unprivileged:1.31-alpine
 COPY nginx.conf /etc/nginx/templates/default.conf.template
 # Sourced by the image's entrypoint after 15-local-resolvers.envsh: the resolver for
 # nginx.conf is EXRADIUS_RESOLVER when set, else the pod's nameservers.

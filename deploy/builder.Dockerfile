@@ -29,6 +29,6 @@ RUN set -eu; mkdir /ecr; cd /ecr; go mod init ecr-login >/dev/null 2>&1; \
       -o /out/docker-credential-ecr-login \
       github.com/awslabs/amazon-ecr-credential-helper/ecr-login/cli/docker-credential-ecr-login
 
-FROM moby/buildkit:v0.34.1-rootless@sha256:f68752a5a94acfcdad2d07867b7075601a421638e17fc5f28efc1c814d0c4f89
+FROM moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585
 LABEL exradius.role="builder"
 COPY --from=build /out/ /usr/local/bin/
