@@ -85,7 +85,7 @@ RUN set -eu; \
 # The bundle image has no libc, so its copy command is a script for a static busybox. tar
 # keeps modes and times (the .pyc files check their sources' times) and, as the run user,
 # no owners. The entries are the layout above.
-FROM busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 AS copy
+FROM busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c AS copy
 RUN set -eu; mkdir -p /out/.exradius; cp /bin/busybox /out/.exradius/busybox; \
     printf '%s\n' \
       '#!/.exradius/busybox sh' \
